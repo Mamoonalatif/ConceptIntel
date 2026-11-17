@@ -7,6 +7,7 @@ import time
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from app.config import settings
@@ -35,6 +36,7 @@ from app.comments.routes import router as comments_router
 from app.analytics.routes import router as analytics_router
 from app.content_processing.routes import router as content_processing_router
 from app.schedule.routes import router as schedule_router
+from app.curriculum.routes import router as curriculum_router
 from app.mastery.routes import router as mastery_router
 from app.content_generation.routes import router as content_generation_router
 from app.gamification.routes import router as gamification_router, catalog_router as gamification_catalog_router
@@ -53,7 +55,19 @@ logger = logging.getLogger("conceptintel")
 # every other optional integration in this codebase).
 if settings.SENTRY_DSN:
     import sentry_sdk
-    sentry_sdk.init(dsn=settings.SENTRY_DSN, traces_sample_rate=0.2, send_default_pii=False)
+    def _drop_client_noise(event, hint):
+        """Drops events that are not bugs: a browser that closes or cancels a request
+        (ClientDisconnected / CancelledError) - frequent here because pages poll - would
+        otherwise bury the real errors in the Sentry issue list."""
+        exc_info = hint.get("exc_info")
+        if exc_info and exc_info[0].__name__ in ("ClientDisconnect", "ClientDisconnected", "CancelledError"):
+            return None
+        return event
+
+    sentry_sdk.init(
+        dsn=settings.SENTRY_DSN, traces_sample_rate=0.2, send_default_pii=False,
+        before_send=_drop_client_noise,
+    )
     logger.info("Sentry error monitoring enabled.")
 else:
     logger.info("SENTRY_DSN not set - Sentry error monitoring disabled.")
@@ -91,8 +105,41 @@ try:
     # scripts/add_similarity_misconception_columns.py) - otherwise an existing database
     # would error on every submission query until that script was run by hand.
     with engine.begin() as conn:
+        # The grade review gate columns (scripts/add_rubric_levels_and_grade_review.py)
+        # are ensured here too: a database that missed that script made every query on
+        # assignment_submissions fail with "column grade_status does not exist".
+        _had_grade_status = conn.execute(text(
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_name = 'assignment_submissions' AND column_name = 'grade_status'"
+        )).first() is not None
+        conn.execute(text(
+            "ALTER TABLE assignment_submissions "
+            "ADD COLUMN IF NOT EXISTS grade_status VARCHAR NOT NULL DEFAULT 'Ungraded'"
+        ))
+        conn.execute(text("ALTER TABLE assignment_submissions ADD COLUMN IF NOT EXISTS grading_locked_at TIMESTAMP"))
+        if not _had_grade_status:
+            # Submissions graded before the review gate existed were already visible to
+            # students, so they are Approved (not hidden as PendingReview) - one time only.
+            conn.execute(text(
+                "UPDATE assignment_submissions SET grade_status = 'Approved' "
+                "WHERE grade IS NOT NULL AND grade_status = 'Ungraded'"
+            ))
         for _col in ("extracted_text", "similarity_json", "misconceptions_json"):
             conn.execute(text(f"ALTER TABLE assignment_submissions ADD COLUMN IF NOT EXISTS {_col} TEXT"))
+    # create_all() also never adds indexes to a table that already exists, so an
+    # existing database would keep running foreign-key lookups (enrollments by
+    # student/course, courses by teacher, ...) as full table scans. One query lists
+    # the indexes that exist; only the missing ones are created (idempotent, and a
+    # no-op after the first boot).
+    with engine.connect() as conn:
+        _existing_indexes = {row[0] for row in conn.execute(text(
+            "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()"
+        ))}
+    for _table in models.Base.metadata.tables.values():
+        for _index in _table.indexes:
+            if _index.name and _index.name not in _existing_indexes:
+                _index.create(bind=engine, checkfirst=True)
+                logger.info(f"Created missing index {_index.name}")
     logger.info("Database tables created/verified successfully.")
 except Exception as e:
     logger.error(f"WARNING: Could not create database tables: {e}")
@@ -193,6 +240,11 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         content={"detail": "; ".join(messages) or "Invalid request."},
     )
 
+# Compress JSON responses over 1 KB (dashboards and lists shrink ~5-10x, which is
+# most of the perceived wait on a slow connection). Added before CORS so CORS
+# headers are applied to the compressed response too.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+
 # Enable CORS for frontend API calls - origins come from ALLOWED_ORIGINS (comma-
 # separated), defaulting to the local Vite dev server. Auth here is a Bearer
 # token, not cookies, so this deliberately does not mix allow_credentials with a
@@ -227,6 +279,7 @@ app.include_router(comments_router, prefix="/api")
 app.include_router(analytics_router, prefix="/api")
 app.include_router(content_processing_router, prefix="/api")
 app.include_router(schedule_router, prefix="/api")
+app.include_router(curriculum_router, prefix="/api")
 app.include_router(mastery_router, prefix="/api")
 app.include_router(content_generation_router, prefix="/api")
 app.include_router(gamification_router, prefix="/api")

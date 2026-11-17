@@ -1,0 +1,351 @@
+"""Hierarchical (Chapter -> Topic -> Concept) concept generation.
+
+Input:  the approved outline structure + the text of each chapter the teacher uploaded.
+Output: a GraphDiff carrying new concepts, Topic-COVERS-Concept links and one
+        ChapterContext per (concept, chapter) - reviewed and approved like any other
+        revision before it touches Neo4j.
+
+Per chapter, in outline order:
+  1. extract   - the model reads the chapter's text and returns concepts, each filed
+                 under one of THAT chapter's outline topics, with notes on what this
+                 chapter specifically says about it.
+  2. link      - each concept is looked up in the graph (linking.link_candidates):
+                 reuse the existing concept if it is there, otherwise create it.
+  3. contexts  - a NEW concept's chapter context is the chapter's notes. A concept
+                 re-used from the graph / an earlier chapter gets only what is NEW
+                 here; if nothing is, its context is empty but still recorded.
+
+Concepts are never created for a chapter that has no uploaded text, and topics are
+never created at all - they come from the outline.
+"""
+import difflib
+import logging
+from typing import Any, Callable, Dict, List, Optional
+
+from app.config import settings
+from app.content_processing.generation_service import (
+    _dedup_key, _is_never_a_concept, _sanitize_extraction, normalize_concept_name,
+)
+from app.content_processing.schemas import (
+    ChapterContextItem, ConceptDiffItem, GraphDiff, OutlineChapterItem, OutlineTopicItem, TopicConceptLink,
+)
+from app.curriculum import linking
+from app.curriculum.llm import call_json
+from app.observability import trace_ai_call
+from app.rag.chunking import chunk_document
+
+logger = logging.getLogger("conceptintel.curriculum.hierarchy")
+
+MAX_NOTES_CHARS = 1200
+DELTA_BATCH_SIZE = 12
+
+EXTRACT_PROMPT = """You are a senior curriculum architect extracting the concepts taught in ONE chapter of the course "{course_name}".
+
+Chapter {number}: {title}
+Topics listed for this chapter in the university outline (use these EXACTLY):
+{topics}
+
+The text may come from OCR; silently fix obvious OCR/typo noise.
+
+For every distinct concept this text actually TEACHES, return:
+  - topic: the ONE outline topic above it belongs under, copied exactly. Pick the best
+    fit; never invent a topic.
+  - name: canonical Title Case noun phrase on a single line (the standard textbook term).
+  - description: general 1-2 sentence explanation of what the concept IS, valid for the
+    whole course (not specific to this chapter).
+  - chapter_notes: 2-5 sentences on what THIS chapter specifically says about it -
+    definitions, rules, formulas, worked examples, restrictions it introduces.
+  - difficulty: Easy|Medium|Hard for a student of this course; importance_score 1-10.
+  - learning_outcomes: "After studying this, students will be able to..."
+  - prerequisites: names of concepts a student must already understand (STRICT
+    dependency, not mere order or relatedness; empty is common and fine). May name
+    concepts from this response or from the existing list below, spelled exactly.
+
+Do NOT return: administrative/bibliographic text (credit hours, authors, editions),
+assessment vocabulary, bare discipline names, "Introduction/Overview/Summary", exercise
+numbers, figure/table labels. Returning {{"concepts": []}} is correct for text with no
+teachable subject matter. One idea = one entry (merge reworded variants). A concept is
+roughly one textbook section: assessable by a few questions.
+{existing_block}
+Respond ONLY with JSON:
+{{"concepts": [{{"topic": "...", "name": "...", "description": "...", "chapter_notes": "...",
+"difficulty": "Medium", "importance_score": 7, "learning_outcomes": "...", "prerequisites": []}}]}}"""
+
+JUDGE_PROMPT = """Two items from the same university course. Are they the SAME concept - the same idea a
+student would learn once and be tested on once - even if worded differently?
+("Derivative" and "Differentiation": same. "Derivative" and "Partial Derivative": different.
+ "Stack" and "Queue": different.) Respond ONLY with JSON: {"same": true} or {"same": false}"""
+
+DELTA_PROMPT = """A concept already exists in a course's knowledge graph. A new chapter also covers it.
+For each item you get what is ALREADY KNOWN about the concept and what the new chapter says.
+Return ONLY the genuinely NEW information the chapter adds: new rules, extensions, formulas,
+restrictions, different cases or notable examples. Do not repeat anything already known.
+If the chapter adds nothing new, return an empty string.
+
+Respond ONLY with JSON: {"results": [{"id": 0, "new_info": "..."}]} (use "" when nothing is new; one entry per id)."""
+
+
+# ── step 1: extraction ───────────────────────────────────────────────────────
+
+def _match_topic(raw: str, topics: List[str]) -> Optional[str]:
+    """The outline topic a model-returned topic string refers to (exact, then fuzzy)."""
+    if not topics:
+        return None
+    norm = {_dedup_key(t): t for t in topics}
+    key = _dedup_key(raw or "")
+    if key in norm:
+        return norm[key]
+    close = difflib.get_close_matches(key, list(norm), n=1, cutoff=0.6)
+    return norm[close[0]] if close else None
+
+
+def _merge_chunk_results(chunk_results: List[Dict[str, Any]], topics: List[str]) -> List[Dict[str, Any]]:
+    """Merges per-chunk extractions of one chapter: the same concept in two chunks is
+    one concept (richer description, joined notes, union of prerequisites). Topic is
+    snapped to the outline's topics; a concept whose topic cannot be matched takes the
+    topic of its first sibling rather than being dropped."""
+    merged: Dict[str, Dict[str, Any]] = {}
+    for result in chunk_results:
+        for c in result.get("concepts", []):
+            key = _dedup_key(c["name"])
+            topic = _match_topic(c.get("topic", ""), topics)
+            notes = (c.get("chapter_notes") or "").strip()
+            if key not in merged:
+                merged[key] = dict(c, topic=topic, chapter_notes=notes)
+                continue
+            m = merged[key]
+            if len(c.get("description") or "") > len(m.get("description") or ""):
+                m["description"] = c["description"]
+            if notes and notes.lower() not in (m.get("chapter_notes") or "").lower():
+                m["chapter_notes"] = f"{m.get('chapter_notes', '')} {notes}".strip()
+            m["topic"] = m.get("topic") or topic
+            for p in c.get("prerequisites", []):
+                if p not in m["prerequisites"]:
+                    m["prerequisites"].append(p)
+    out = list(merged.values())
+    fallback = next((c["topic"] for c in out if c.get("topic")), None) or (topics[0] if topics else None)
+    for c in out:
+        c["topic"] = c.get("topic") or fallback
+        c["chapter_notes"] = (c.get("chapter_notes") or "")[:MAX_NOTES_CHARS]
+    return out
+
+
+@trace_ai_call("chapter-concept-extraction")
+def extract_chapter_concepts(
+    chapter: Dict[str, Any], text: str, course_name: str, existing_names: List[str],
+    llm: Callable[[str, str], Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Concepts taught in one chapter's text, each assigned to one of the chapter's topics.
+    `chapter` = {number, title, topics: [str]}. Names found in earlier chunks are fed to
+    later chunks so one concept keeps one name across the chapter."""
+    llm = llm or (lambda system, user: call_json(system, user, max_tokens=8000))
+    topics: List[str] = list(chapter.get("topics") or []) or [chapter["title"]]
+    known = list(existing_names)
+    chunk_results = []
+    for chunk in chunk_document(text):
+        existing_block = ""
+        if known:
+            names = "\n".join(f"- {n}" for n in known[:150])
+            existing_block = (
+                "\nConcepts that already exist in this course's graph. If this text teaches one of them, "
+                "return it under EXACTLY that name (the system links it to the existing concept; do not "
+                f"rename or re-describe it from scratch):\n{names}\n"
+            )
+        system = EXTRACT_PROMPT.format(
+            course_name=course_name, number=chapter["number"], title=chapter["title"],
+            topics="\n".join(f"- {t}" for t in topics), existing_block=existing_block,
+        )
+        raw = llm(system, f"Chapter text:\n\n{chunk.text}")
+        cleaned = _sanitize_extraction(raw if isinstance(raw, dict) else {})
+        chunk_results.append(cleaned)
+        for c in cleaned["concepts"]:
+            if c["name"] not in known:
+                known.append(c["name"])
+    return _merge_chunk_results(chunk_results, topics)
+
+
+# ── step 2/3: linking + contexts ─────────────────────────────────────────────
+
+def _default_embed(texts: List[str]) -> List[List[float]]:
+    from app.rag.embeddings import embed_texts
+    return embed_texts(texts)
+
+
+def _default_judge(a: linking.Entry, b: linking.Entry) -> bool:
+    data = call_json(JUDGE_PROMPT, f"A: {a.text()}\nB: {b.text()}", max_tokens=100)
+    return bool(data.get("same")) if isinstance(data, dict) else False
+
+
+def _default_delta(items: List[Dict[str, str]]) -> Dict[int, str]:
+    """items: [{id, concept, known, chapter_notes}] -> {id: new_info ('' = nothing new)}."""
+    user = "\n\n".join(
+        f"id={i['id']}\nConcept: {i['concept']}\nALREADY KNOWN: {i['known'] or '(only the name is known)'}\n"
+        f"NEW CHAPTER SAYS: {i['chapter_notes']}"
+        for i in items
+    )
+    data = call_json(DELTA_PROMPT, user, max_tokens=3000)
+    out: Dict[int, str] = {}
+    for r in (data.get("results") or []) if isinstance(data, dict) else []:
+        if isinstance(r, dict) and isinstance(r.get("id"), int):
+            out[r["id"]] = (r.get("new_info") or "").strip()
+    return out
+
+
+def _known_text(description: str, contexts: List[str]) -> str:
+    return " ".join(p for p in [description.strip(), *[c.strip() for c in contexts]] if p)
+
+
+def build_hierarchy_diff(
+    outline: List[Dict[str, Any]],
+    chapter_candidates: Dict[int, List[Dict[str, Any]]],
+    existing_nodes: List[Dict[str, Any]],
+    existing_contexts: List[Dict[str, Any]],
+    embed: Optional[linking.EmbedFn] = _default_embed,
+    judge: Optional[linking.JudgeFn] = _default_judge,
+    delta: Callable[[List[Dict[str, str]]], Dict[int, str]] = _default_delta,
+    high_threshold: Optional[float] = None,
+) -> GraphDiff:
+    """Turns per-chapter candidates into a reviewable diff.
+
+    outline:            [{number, title, topics: [str]}] - the FULL approved outline (the
+                        diff always carries it, so chapters with no upload still appear
+                        as empty skeleton nodes).
+    chapter_candidates: {chapter_number: [candidate dicts from extract_chapter_concepts]}
+                        - only chapters that have uploaded text are present.
+    """
+    high = high_threshold if high_threshold is not None else settings.CONCEPT_SEMANTIC_DEDUP_THRESHOLD
+    pool = [linking.Entry(n.get("name", ""), n.get("description") or "") for n in existing_nodes]
+    desc_by_name = {n.get("name", ""): (n.get("description") or "") for n in existing_nodes}
+    contexts_by_concept: Dict[str, List[str]] = {}
+    for c in existing_contexts:
+        if c.get("summary"):
+            contexts_by_concept.setdefault(c["concept_name"], []).append(c["summary"])
+
+    new_items: Dict[str, ConceptDiffItem] = {}
+    name_mapping: Dict[str, str] = {}              # raw model name -> canonical name
+    links: List[TopicConceptLink] = []
+    link_seen = set()
+    contexts: Dict[tuple, ChapterContextItem] = {}  # (canonical, chapter_number)
+    delta_jobs: List[Dict[str, Any]] = []
+    prereq_raw: Dict[str, List[str]] = {}
+    matched = 0
+
+    chapter_topics = {c["number"]: (list(c.get("topics") or []) or [c["title"]]) for c in outline}
+
+    for chapter in sorted(outline, key=lambda c: c["number"]):
+        number = chapter["number"]
+        cands = chapter_candidates.get(number)
+        if not cands:
+            continue
+        # unique per chapter by dedup key (extraction already merged, this is a safety net)
+        uniq: Dict[str, Dict[str, Any]] = {}
+        for c in cands:
+            name = normalize_concept_name(c.get("name", ""))
+            if name and not _is_never_a_concept(name) and _dedup_key(name) not in uniq:
+                uniq[_dedup_key(name)] = dict(c, name=name)
+        entries = [linking.Entry(c["name"], c.get("description", "")) for c in uniq.values()]
+        mapping = linking.link_candidates(entries, pool, embed, judge, high)
+
+        for cand in uniq.values():
+            raw = cand["name"]
+            target = mapping.get(raw)
+            canonical = target or raw
+            name_mapping[raw] = canonical
+            topic = cand.get("topic") or chapter_topics[number][0]
+            notes = (cand.get("chapter_notes") or "").strip()
+
+            if target is None:
+                new_items[canonical] = ConceptDiffItem(
+                    name=canonical,
+                    description=(cand.get("description") or "")[:500],
+                    difficulty=cand.get("difficulty") or "Medium",
+                    importance_score=cand.get("importance_score") or 5,
+                    learning_outcomes=(cand.get("learning_outcomes") or "")[:300],
+                    prerequisites=[],
+                    is_new=True,
+                )
+                pool.append(linking.Entry(canonical, cand.get("description", "")))
+                desc_by_name[canonical] = cand.get("description") or ""
+                prereq_raw[canonical] = list(cand.get("prerequisites") or [])
+            else:
+                matched += 1
+
+            lk = (number, topic, canonical)
+            if lk not in link_seen:
+                link_seen.add(lk)
+                links.append(TopicConceptLink(chapter_number=number, topic_name=topic, concept_name=canonical))
+
+            if (canonical, number) in contexts:  # same concept under two topics of one chapter
+                continue
+            if target is None:
+                contexts[(canonical, number)] = ChapterContextItem(
+                    concept_name=canonical, chapter_number=number,
+                    summary=notes or (cand.get("description") or ""),
+                    learning_outcomes=(cand.get("learning_outcomes") or "")[:300],
+                    adds_nothing=False, linked_existing=False,
+                )
+            else:
+                contexts[(canonical, number)] = ChapterContextItem(
+                    concept_name=canonical, chapter_number=number, summary="", adds_nothing=True,
+                    linked_existing=True,
+                )
+                if notes:
+                    delta_jobs.append({
+                        "key": (canonical, number), "concept": canonical, "chapter_notes": notes,
+                        "known": _known_text(desc_by_name.get(canonical, ""), contexts_by_concept.get(canonical, [])),
+                    })
+        # What this chapter contributed is "known" to later chapters in the same run.
+        for (canon, num), ctx in contexts.items():
+            if num == number and ctx.summary:
+                contexts_by_concept.setdefault(canon, []).append(ctx.summary)
+
+    _apply_deltas(contexts, delta_jobs, delta)
+
+    # prerequisites: only for NEW concepts, resolved to canonical names (existing behaviour)
+    known_names = {_dedup_key(e.name): e.name for e in pool}
+    relationship_count = 0
+    for canonical, raws in prereq_raw.items():
+        for p in raws:
+            pc = name_mapping.get(p) or known_names.get(_dedup_key(p))
+            if pc and pc != canonical and pc not in new_items[canonical].prerequisites:
+                new_items[canonical].prerequisites.append(pc)
+                relationship_count += 1
+
+    return GraphDiff(
+        concepts=list(new_items.values()),
+        new_concept_count=len(new_items),
+        matched_existing_count=matched,
+        new_relationship_count=relationship_count,
+        chapters=[
+            OutlineChapterItem(
+                number=c["number"], title=c["title"],
+                topics=[OutlineTopicItem(name=t) for t in chapter_topics[c["number"]]],
+            )
+            for c in sorted(outline, key=lambda c: c["number"])
+        ],
+        topic_links=links,
+        chapter_contexts=list(contexts.values()),
+    )
+
+
+def _apply_deltas(
+    contexts: Dict[tuple, ChapterContextItem], jobs: List[Dict[str, Any]],
+    delta: Callable[[List[Dict[str, str]]], Dict[int, str]],
+) -> None:
+    """Fills in the chapter context of re-used concepts with only what is new. If the
+    model call fails, the chapter's notes are kept whole rather than lost - a verbose
+    context is recoverable in review, a missing one is not."""
+    for start in range(0, len(jobs), DELTA_BATCH_SIZE):
+        batch = jobs[start:start + DELTA_BATCH_SIZE]
+        payload = [{"id": i, "concept": j["concept"], "known": j["known"], "chapter_notes": j["chapter_notes"]}
+                   for i, j in enumerate(batch)]
+        try:
+            result = delta(payload)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Chapter-context delta failed (%s) - keeping full chapter notes", e)
+            result = {i: j["chapter_notes"] for i, j in enumerate(batch)}
+        for i, job in enumerate(batch):
+            new_info = (result.get(i) or "").strip()[:MAX_NOTES_CHARS]
+            ctx = contexts[job["key"]]
+            ctx.summary = new_info
+            ctx.adds_nothing = not new_info

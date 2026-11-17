@@ -5,8 +5,8 @@ import {
   Library, Sparkles, RefreshCw, Trash2, Search, Filter, Download, AlertTriangle,
   CheckCircle2, ListChecks, ToggleLeft, Type, Shuffle, ChevronDown, ChevronUp,
 } from 'lucide-react';
-import { questionBankService, contentGenerationService, courseService, outcomesService } from '../services/api';
-import type { BankQuestion, QuestionType, GeneratableConcept, GeneratedContentItem, CLO } from '../services/api';
+import { questionBankService, contentGenerationService, courseService, outcomesService, curriculumService } from '../services/api';
+import type { BankQuestion, QuestionType, GeneratableConcept, GeneratedContentItem, CLO, HierarchyChapter } from '../services/api';
 import { EmptyStateIllustration } from './illustrations';
 import { apiErrorMessage } from '../lib/apiError';
 
@@ -65,6 +65,10 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({
   const [genType, setGenType] = useState<QuestionType>('single_choice');
   const [genCount, setGenCount] = useState(5);
   const [genDiff, setGenDiff] = useState('Medium');
+  // Chapter scope for generation: empty = the whole course. Only offered once the course
+  // has a chapter-aware graph (chapters with concepts).
+  const [chapterOptions, setChapterOptions] = useState<HierarchyChapter[]>([]);
+  const [genChapters, setGenChapters] = useState<number[]>([]);
   const [generating, setGenerating] = useState(false);
   const [importing, setImporting] = useState(false);
 
@@ -85,6 +89,10 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({
       ]);
       setQuestions(q);
       setTypes(t);
+      // Best-effort: only chapters that actually have concepts are offered as a scope.
+      curriculumService.getHierarchy(courseId)
+        .then((r) => setChapterOptions(r.chapters.filter((ch) => ch.topics.some((tp) => tp.concepts.length > 0))))
+        .catch(() => setChapterOptions([]));
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not load the question bank.'));
     } finally {
@@ -150,6 +158,7 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({
     try {
       const created = await questionBankService.generate(courseId, {
         concept_node_id: genConcept, question_type: genType, count: genCount, difficulty: genDiff,
+        chapter_numbers: genChapters.length > 0 ? genChapters : undefined,
       });
       setQuestions((prev) => [...created, ...prev]);
       setNotice(`Added ${created.length} question(s) to the bank.`);
@@ -240,6 +249,23 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({
                   </select>
                 </div>
               </div>
+              {chapterOptions.length > 0 && (
+                <div>
+                  <label className="block text-xs font-semibold text-text-secondary mb-1.5">
+                    Chapters <span className="font-normal text-text-muted">(none ticked = whole course)</span>
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {chapterOptions.map((ch) => (
+                      <label key={ch.number} className={`flex items-center gap-1.5 text-xs rounded-lg border px-2.5 py-1.5 cursor-pointer ${
+                        genChapters.includes(ch.number) ? 'border-primary/40 bg-primary-muted text-primary' : 'border-border bg-surface text-text-secondary'}`}>
+                        <input type="checkbox" className="accent-primary" checked={genChapters.includes(ch.number)}
+                          onChange={() => setGenChapters((cur) => cur.includes(ch.number) ? cur.filter((n) => n !== ch.number) : [...cur, ch.number])} />
+                        Ch {ch.number}: {ch.title}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-text-secondary mb-1.5">How many</label>

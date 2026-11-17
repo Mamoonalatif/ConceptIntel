@@ -1,0 +1,276 @@
+// Outline-first concept generation for a course (teacher only), in the order it has to happen:
+//   1. generate Chapters + Topics from the uploaded course outline, review/edit, approve
+//   2. upload course content (PDF) and say which chapters it covers
+//   3. generate concepts for chapters whose text was found - nothing is generated for a
+//      chapter without a complete upload
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  CheckCircle2, AlertTriangle, Upload, RefreshCw, Sparkles, Plus, Trash2, ListTree, FileText,
+} from 'lucide-react';
+import {
+  curriculumService, uploadService,
+  type OutlineState, type ChapterCoverage,
+} from '../services/api';
+import { apiErrorMessage } from '../lib/apiError';
+
+interface Props {
+  courseId: number;
+  /** Called after a generation job starts so the page can refresh its job list. */
+  onJobStarted?: () => void;
+}
+
+type DraftChapter = { title: string; topicsText: string };
+
+const toDraft = (o: OutlineState): DraftChapter[] =>
+  o.chapters.map((c) => ({ title: c.title, topicsText: c.topics.join('\n') }));
+
+const fromDraft = (d: DraftChapter[]) =>
+  d.map((c) => ({ title: c.title.trim(), topics: c.topicsText.split('\n').map((t) => t.trim()).filter(Boolean) }))
+    .filter((c) => c.title);
+
+const METHOD_LABEL: Record<string, string> = {
+  whole_file: 'whole file',
+  heading: 'chapter found in file',
+  pending: 'waiting for text',
+  unresolved: 'start not found',
+};
+
+export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted }) => {
+  const [outline, setOutline] = useState<OutlineState | null>(null);
+  const [draft, setDraft] = useState<DraftChapter[]>([]);
+  const [dirty, setDirty] = useState(false);
+  const [coverage, setCoverage] = useState<ChapterCoverage[]>([]);
+  const [uploadChapters, setUploadChapters] = useState<number[]>([]);
+  const [wholeChapter, setWholeChapter] = useState(true);
+  const [genChapters, setGenChapters] = useState<number[]>([]);
+  const [busy, setBusy] = useState<string>('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const o = await curriculumService.getOutline(courseId);
+      setOutline(o);
+      setDraft((prev) => (dirty ? prev : toDraft(o)));
+      if (o.status === 'Approved') {
+        setCoverage((await curriculumService.getCoverage(courseId)).chapters);
+      } else {
+        setCoverage([]);
+      }
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not load the course outline structure.'));
+    }
+  }, [courseId, dirty]);
+
+  useEffect(() => { load(); }, [courseId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const run = async (key: string, fn: () => Promise<void>) => {
+    setBusy(key); setError(''); setNotice('');
+    try { await fn(); } catch (err) { setError(apiErrorMessage(err, 'That did not work.')); } finally { setBusy(''); }
+  };
+
+  const applyOutline = (o: OutlineState) => { setOutline(o); setDraft(toDraft(o)); setDirty(false); };
+
+  const handleGenerateOutline = () => run('outline', async () => {
+    applyOutline(await curriculumService.generateOutline(courseId));
+    setNotice('Chapters and topics proposed from your outline. Review them, fix anything off, then approve.');
+  });
+
+  const handleSave = () => run('save', async () => {
+    applyOutline(await curriculumService.saveOutline(courseId, fromDraft(draft)));
+    setNotice('Saved. Approve it when it matches the university outline.');
+  });
+
+  const handleApprove = () => run('approve', async () => {
+    if (dirty) applyOutline(await curriculumService.saveOutline(courseId, fromDraft(draft)));
+    const o = await curriculumService.approveOutline(courseId);
+    applyOutline(o);
+    setCoverage((await curriculumService.getCoverage(courseId)).chapters);
+    setNotice('Outline approved. You can now upload course content against its chapters.');
+  });
+
+  const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    run('upload', async () => {
+      await uploadService.uploadFile(courseId, file, 'material', { chapterIds: uploadChapters, chaptersComplete: wholeChapter });
+      setNotice(`"${file.name}" uploaded for ${uploadChapters.length} chapter(s). Processing started - the chapters below update when it finishes.`);
+      setUploadChapters([]);
+      await load();
+    });
+  };
+
+  const handleGenerate = () => run('generate', async () => {
+    const r = await curriculumService.generate(courseId, genChapters);
+    setNotice(`Concept generation started for chapter(s) ${r.chapters.join(', ')}. You will review the result before it reaches the graph.`);
+    setGenChapters([]);
+    onJobStarted?.();
+  });
+
+  const toggle = (list: number[], set: (v: number[]) => void, id: number) =>
+    set(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+
+  if (!outline) {
+    return error ? <div className="text-sm text-red-600">{error}</div> : null;
+  }
+
+  const approved = outline.status === 'Approved';
+
+  return (
+    <div className="glass-panel rounded-2xl p-6 border border-border shadow-card space-y-5">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-base font-bold text-text-primary flex items-center gap-2">
+          <ListTree className="w-4.5 h-4.5 text-primary" />
+          Chapters, topics &amp; concepts
+        </h3>
+        <button onClick={load} className="btn-ghost text-xs px-3 py-1.5" title="Refresh">
+          <RefreshCw className="w-3.5 h-3.5" /> Refresh
+        </button>
+      </div>
+
+      {error && (
+        <div className="bg-red-50 border border-red-200 text-red-600 dark:bg-red-500/10 dark:border-red-500/30 dark:text-red-400 rounded-xl p-3 flex items-start gap-2 text-sm">
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" /> {error}
+        </div>
+      )}
+      {notice && (
+        <div className="bg-primary-muted border border-primary/20 text-primary rounded-xl p-3 flex items-start gap-2 text-sm">
+          <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" /> {notice}
+        </div>
+      )}
+
+      {/* Step 1 - outline structure */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-sm font-bold text-text-primary">
+            1. Review the outline structure
+            <span className={`ml-2 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+              approved ? 'bg-green-100 text-green-700 dark:bg-green-500/15 dark:text-green-400'
+                       : 'bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400'}`}>
+              {outline.status === 'None' ? 'Not started' : outline.status}
+            </span>
+          </h4>
+          <button onClick={handleGenerateOutline} disabled={!!busy} className="btn-primary text-xs px-3 py-1.5">
+            {busy === 'outline' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            {outline.status === 'None' ? 'Generate from uploaded outline' : 'Regenerate from outline'}
+          </button>
+        </div>
+        {outline.status === 'None' && draft.length === 0 && (
+          <p className="text-[12px] text-text-muted">
+            Upload the course outline (as “Course outline”), then generate. Chapters and topics are taken only from it.
+          </p>
+        )}
+
+        {draft.length > 0 && (
+          <div className="space-y-3">
+            {draft.map((c, i) => (
+              <div key={i} className="border border-border rounded-xl p-3 bg-background space-y-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-text-muted w-16 shrink-0">Chapter {i + 1}</span>
+                  <input className="input-light flex-1 text-sm" value={c.title} placeholder="Chapter title"
+                    onChange={(e) => { setDraft(draft.map((x, j) => (j === i ? { ...x, title: e.target.value } : x))); setDirty(true); }} />
+                  <button type="button" className="p-1.5 text-text-muted hover:text-red-500" title="Remove chapter"
+                    onClick={() => { setDraft(draft.filter((_, j) => j !== i)); setDirty(true); }}>
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+                <textarea className="input-light w-full text-sm min-h-[72px]" value={c.topicsText}
+                  placeholder="One topic per line"
+                  onChange={(e) => { setDraft(draft.map((x, j) => (j === i ? { ...x, topicsText: e.target.value } : x))); setDirty(true); }} />
+              </div>
+            ))}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-ghost text-xs px-3 py-1.5"
+                onClick={() => { setDraft([...draft, { title: '', topicsText: '' }]); setDirty(true); }}>
+                <Plus className="w-3.5 h-3.5" /> Add chapter
+              </button>
+              {dirty && (
+                <button onClick={handleSave} disabled={!!busy} className="btn-ghost text-xs px-3 py-1.5">Save changes</button>
+              )}
+              {(!approved || dirty) && (
+                <button onClick={handleApprove} disabled={!!busy} className="btn-primary text-xs px-3 py-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Approve structure
+                </button>
+              )}
+            </div>
+            {approved && !dirty && (
+              <p className="text-[12px] text-text-muted">
+                Once content is uploaded, chapters can be renamed and their topics edited, but not added or removed.
+              </p>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Step 2 - upload content against chapters */}
+      <section className={`space-y-3 ${approved ? '' : 'opacity-50 pointer-events-none'}`}>
+        <h4 className="text-sm font-bold text-text-primary">2. Upload course content</h4>
+        <p className="text-[12px] text-text-muted">
+          Tick every chapter the PDF contains. With one chapter the whole file is that chapter; with several, the
+          system finds where each one starts.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {outline.chapters.map((c) => (
+            <label key={c.id} className={`flex items-center gap-1.5 text-xs rounded-lg border px-2.5 py-1.5 cursor-pointer ${
+              uploadChapters.includes(c.id) ? 'border-primary/40 bg-primary-muted text-primary' : 'border-border bg-background text-text-secondary'}`}>
+              <input type="checkbox" className="accent-primary" checked={uploadChapters.includes(c.id)}
+                onChange={() => toggle(uploadChapters, setUploadChapters, c.id)} />
+              Ch {c.number}: {c.title}
+            </label>
+          ))}
+        </div>
+        <label className="flex items-center gap-2 text-xs text-text-secondary">
+          <input type="checkbox" className="accent-primary" checked={wholeChapter} onChange={(e) => setWholeChapter(e.target.checked)} />
+          This file contains the whole of each ticked chapter
+        </label>
+        <div className={`relative border-2 border-dashed border-border rounded-xl p-5 text-center bg-background ${
+          uploadChapters.length === 0 || busy === 'upload' ? 'opacity-60' : 'hover:border-primary/40'}`}>
+          <input type="file" accept=".pdf,.docx,.pptx,.ppt,.txt" onChange={handleUpload}
+            disabled={uploadChapters.length === 0 || !!busy}
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed" />
+          <div className="flex flex-col items-center gap-1 pointer-events-none">
+            {busy === 'upload' ? <RefreshCw className="w-6 h-6 text-primary animate-spin" /> : <Upload className="w-6 h-6 text-primary" />}
+            <p className="text-sm font-semibold text-text-primary">
+              {uploadChapters.length === 0 ? 'Tick the chapter(s) first' : `Upload PDF for ${uploadChapters.length} chapter(s)`}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Step 3 - what is ready, generate */}
+      <section className={`space-y-3 ${approved ? '' : 'opacity-50 pointer-events-none'}`}>
+        <h4 className="text-sm font-bold text-text-primary">3. Generate concepts</h4>
+        <div className="space-y-2">
+          {coverage.map((c) => (
+            <label key={c.chapter_id} className={`flex items-start gap-3 rounded-xl border p-3 ${
+              c.ready ? 'border-border bg-background cursor-pointer' : 'border-border/60 bg-background/60'}`}>
+              <input type="checkbox" className="accent-primary mt-1" disabled={!c.ready} checked={genChapters.includes(c.chapter_id)}
+                onChange={() => toggle(genChapters, setGenChapters, c.chapter_id)} />
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-semibold text-text-primary">Chapter {c.number}: {c.title}</div>
+                {c.files.length === 0 ? (
+                  <div className="text-[12px] text-text-muted">No content uploaded - no concepts will be generated for this chapter.</div>
+                ) : c.files.map((f) => (
+                  <div key={f.file_id} className="text-[12px] text-text-muted flex flex-wrap items-center gap-1.5">
+                    <FileText className="w-3 h-3" /> {f.filename} · {METHOD_LABEL[f.method] ?? f.method}
+                    {!f.complete && <span className="text-amber-600">· not marked as the whole chapter</span>}
+                    {f.file_status !== 'Completed' && <span className="text-amber-600">· {f.file_status}</span>}
+                    {f.method === 'unresolved' && (
+                      <span className="text-red-600">· the chapter heading wasn't found; check the chapter choice or re-upload</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {c.ready && <CheckCircle2 className="w-4 h-4 text-green-600 mt-1 shrink-0" />}
+            </label>
+          ))}
+        </div>
+        <button onClick={handleGenerate} disabled={genChapters.length === 0 || !!busy} className="btn-primary text-xs px-3 py-1.5 disabled:opacity-50">
+          {busy === 'generate' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+          Generate concepts for {genChapters.length || 'selected'} chapter(s)
+        </button>
+      </section>
+    </div>
+  );
+};

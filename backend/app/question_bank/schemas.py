@@ -1,6 +1,6 @@
 # Pydantic request/response models for the question bank (create, update, import, generate).
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, field_validator
 
@@ -116,6 +116,9 @@ class GenerateQuestionsRequest(BaseModel):
     question_type: str
     count: int = 5
     difficulty: str = "Medium"
+    # Limit the questions to what the given outline chapters teach about the concept
+    # (e.g. [1] = chapter 1 only). None = the whole course. Needs a chapter-aware graph.
+    chapter_numbers: Optional[List[int]] = None
 
     @field_validator("question_type")
     @classmethod

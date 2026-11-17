@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, B
 from fastapi.responses import FileResponse
 from fastapi import Response
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
 from pathlib import Path
 
 from app.database.connection import get_db, SessionLocal
@@ -39,6 +39,24 @@ def _store_file(content: bytes, filename: str, extension: str, course_id: int) -
         return store_file(content, filename, extension, f"course_{course_id}")
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"File upload failed: {str(e)}")
+
+
+def _notify_clo_extraction_failed(db: Session, file_record: UploadedFile, reason: str) -> None:
+    """Tells the uploading teacher that automatic CLO extraction from their outline did
+    not work, instead of failing silently. Best-effort: a notification problem must never
+    break the upload itself."""
+    try:
+        create_notification(
+            db, file_record.teacher_id, NotificationType.FILE_PROCESSING_FAILED,
+            title="Couldn't extract learning outcomes",
+            message=(
+                f"Automatic CLO extraction from '{file_record.filename}' failed ({reason[:120]}). "
+                "Open the Concept Graph, go to Outcomes, and use auto-extract to retry."
+            ),
+            link=f"/course/{file_record.course_id}/graph",
+        )
+    except Exception as e:
+        print(f"Warning: failed to send CLO extraction failure notice for file {file_record.id}: {e}")
 
 
 def process_uploaded_file_task(file_id: int):
@@ -90,6 +108,16 @@ def process_uploaded_file_task(file_id: int):
         file_record.status = "Completed"
         db.commit()
 
+        # If the teacher declared which outline chapters this file covers, locate where
+        # each one starts now that the text exists. Best-effort: a failure leaves the
+        # segments "pending" (visible in the coverage view) and never fails the upload.
+        try:
+            from app.curriculum.service import segment_file
+            segment_file(db, file_record.id)
+        except Exception as e:
+            db.rollback()
+            print(f"Warning: chapter segmentation failed for file ID {file_id}: {str(e)}")
+
         try:
             # Step 2: tell the teacher and students the file is ready (best-effort).
             course = db.query(Course).filter(Course.id == file_record.course_id).first()
@@ -135,6 +163,8 @@ def process_uploaded_file_task(file_id: int):
                 try:
                     from app.outcomes.services import auto_extract_clos_for_course, auto_tag_untagged_concepts
                     extraction = auto_extract_clos_for_course(db, file_record.course_id, file_record.teacher_id)
+                    if extraction.get("error"):
+                        _notify_clo_extraction_failed(db, file_record, extraction["error"])
                     if extraction["created"]:
                         catalog_id = course.catalog_id if course and course.catalog_id is not None else file_record.course_id
                         # Covers the "outline uploaded after the graph already exists"
@@ -145,6 +175,7 @@ def process_uploaded_file_task(file_id: int):
                         auto_tag_untagged_concepts(db, catalog_id)
                 except Exception as e:
                     print(f"Warning: CLO auto-extraction failed for file ID {file_id}: {str(e)}")
+                    _notify_clo_extraction_failed(db, file_record, str(e))
             else:
                 chunk_count = process_file_for_rag(
                     db=db,
@@ -202,6 +233,11 @@ def upload_file(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     material_kind: str = Form("material"),
+    # Comma-separated outline chapter ids this file covers (e.g. "12,13"), for course
+    # material uploaded against an approved outline. chapters_complete is the teacher's
+    # confirmation that the file holds the WHOLE of each listed chapter.
+    chapter_ids: Optional[str] = Form(None),
+    chapters_complete: bool = Form(True),
     db: Session = Depends(get_db),
     current_teacher: User = Depends(get_current_teacher)
 ):
@@ -272,6 +308,24 @@ def upload_file(
             detail="material_kind must be either 'material' or 'outline'.",
         )
 
+    # Chapter declaration is validated BEFORE the file is stored, so a bad chapter id
+    # or an unapproved outline rejects the upload instead of leaving an orphan file.
+    declared_chapter_ids: List[int] = []
+    if chapter_ids and chapter_ids.strip():
+        if kind != "material":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Only course material can be assigned to chapters.")
+        try:
+            parsed = [int(x) for x in chapter_ids.split(",") if x.strip()]
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="chapter_ids must be comma-separated numbers.")
+        if course.catalog_id is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="This course is not linked to a catalog course, so it has no outline chapters.")
+        from app.curriculum.service import check_chapter_ids
+        declared_chapter_ids = check_chapter_ids(db, course.catalog_id, parsed)
+
     # 3. Store file (S3 > Supabase > local, whichever is configured)
     file_url = _store_file(content, safe_filename, extension, course_id)
 
@@ -289,6 +343,10 @@ def upload_file(
     db.add(new_file)
     db.commit()
     db.refresh(new_file)
+
+    if declared_chapter_ids:
+        from app.curriculum.service import declare_file_chapters
+        declare_file_chapters(db, new_file, course.catalog_id, declared_chapter_ids, chapters_complete)
 
     # 5. Queue text parsing in background task
     background_tasks.add_task(process_uploaded_file_task, new_file.id)

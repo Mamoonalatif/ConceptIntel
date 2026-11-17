@@ -22,6 +22,7 @@ from app.question_bank.schemas import (
     GenerateQuestionsRequest, ImportQuestionsRequest, ImportResultOut,
     QuestionIn, QuestionOut, QuestionTypeInfo, QuestionUpdate,
 )
+from app.curriculum.scope import build_concept_scope
 from app.rag.retrieval import format_excerpts, retrieve_for_concept
 
 router = APIRouter(prefix="/courses", tags=["Question Bank"])
@@ -313,11 +314,42 @@ def generate_questions(
     concept_name = node.get("name") or "this concept"
     description = node.get("description") or ""
 
+    # Chapter-aware grounding (see app/curriculum/scope.py). Scoped to chapters: only
+    # those chapters' contexts ground the questions and course-wide retrieval is
+    # skipped, since RAG chunks carry no chapter and would leak other chapters in.
+    chapter_scope = None
+    chapter_numbers = [n for n in (payload.chapter_numbers or [])] or None
+    if chapter_numbers:
+        try:
+            material = neo4j_service.get_concept_material_by_chapter(
+                course.catalog_id, payload.concept_node_id, chapter_numbers)
+        except Exception as e:
+            logger.warning("Chapter scope lookup failed for '%s': %s", concept_name, e)
+            material = {}
+        chapter_scope = build_concept_scope(material, chapter_numbers)
+        if not chapter_scope.covered:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"'{concept_name}' is not taught in the chosen chapter(s) "
+                       f"{', '.join(str(n) for n in chapter_numbers)}.",
+            )
+        description = chapter_scope.description or description
+
     excerpts = ""
-    try:
-        excerpts = format_excerpts(retrieve_for_concept(db, course_id, concept_name, description))
-    except Exception as e:
-        logger.warning("Retrieval failed for '%s', generating ungrounded: %s", concept_name, e)
+    if chapter_scope is not None:
+        excerpts = chapter_scope.grounding
+    else:
+        try:
+            excerpts = format_excerpts(retrieve_for_concept(db, course_id, concept_name, description))
+        except Exception as e:
+            logger.warning("Retrieval failed for '%s', generating ungrounded: %s", concept_name, e)
+        try:
+            all_ch = build_concept_scope(
+                neo4j_service.get_concept_material_by_chapter(course.catalog_id, payload.concept_node_id, None), None)
+            if all_ch.grounding:
+                excerpts = f"{all_ch.grounding}\n\n{excerpts}".strip()
+        except Exception as e:
+            logger.warning("Chapter contexts unavailable for '%s': %s", concept_name, e)
 
     try:
         generated = qb_generation.generate_questions(

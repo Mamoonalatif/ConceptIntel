@@ -19,6 +19,8 @@ import { RevisionPlanCard } from '../components/RevisionPlan';
 import { OutcomeAttainment } from '../components/OutcomeAttainment';
 import { DiffGraphPreview } from '../components/DiffGraphPreview';
 import { GraphSubmissionLog } from '../components/GraphSubmissionLog';
+import { CurriculumPanel } from '../components/CurriculumPanel';
+import { ChapterHierarchyTree } from '../components/ChapterHierarchyTree';
 import { COURSE_THEME_PALETTE, getCourseBannerClass } from '../lib/courseTheme';
 import { getPrimaryNavItems } from '../lib/roleNav';
 import { AppShell, type NavItem } from '../components/AppShell';
@@ -80,6 +82,7 @@ interface Course {
   prerequisite_course_id: number | null;
   theme_color?: string | null;
   catalog_id?: number | null;
+  enrollment_end?: string | null;
 }
 
 // A file uploaded to the course, including processing and search-indexing (RAG) status.
@@ -148,6 +151,10 @@ const CourseDetail: React.FC = () => {
   const [reviewNotes, setReviewNotes] = useState('');
   // Concept names the teacher dropped from the proposal during review.
   const [removedConcepts, setRemovedConcepts] = useState<Set<string>>(new Set());
+  const [showEnrollEdit, setShowEnrollEdit] = useState(false);
+  const [enrollEnd, setEnrollEnd] = useState('');
+  const [enrollStatus, setEnrollStatus] = useState('Open');
+  const [savingEnroll, setSavingEnroll] = useState(false);
 
   const isTeacher = user?.role === 'teacher';
   const latestJob = pipelineJobs[0] || null;
@@ -386,6 +393,49 @@ const CourseDetail: React.FC = () => {
     }
   };
 
+  // Downloads the HEC-style course outline template, pre-filled for this course.
+  const handleDownloadOutlineTemplate = async () => {
+    try {
+      const blob = await courseService.downloadOutlineTemplate(idNum);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${course?.code || 'Course'}_Course_Outline_Template.docx`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setError(apiErrorMessage(err, 'Could not download the outline template.'));
+    }
+  };
+
+  // Opens the enrollment editor pre-filled with the course's current window/status.
+  const openEnrollEditor = () => {
+    setEnrollEnd(course?.enrollment_end ?? '');
+    setEnrollStatus(course?.status === 'Closed' ? 'Closed' : 'Open');
+    setShowEnrollEdit(true);
+  };
+
+  // Lets the teacher extend the enrollment deadline or reopen/close enrollment at
+  // any time - only the enrollment fields are sent, so nothing else on the course changes.
+  const handleSaveEnrollment = async () => {
+    if (!course) return;
+    setSavingEnroll(true);
+    setError('');
+    try {
+      const payload: Record<string, string> = { status: enrollStatus };
+      if (enrollEnd) payload.enrollment_end = enrollEnd;
+      const updated = await courseService.update(course.id, payload);
+      setCourse((prev) => (prev ? { ...prev, ...updated } : prev));
+      setShowEnrollEdit(false);
+      setSuccess('Enrollment updated.');
+      setTimeout(() => setSuccess(''), 3000);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not update enrollment.'));
+    } finally {
+      setSavingEnroll(false);
+    }
+  };
+
   // Copies the enrolment code to the clipboard and shows a short confirmation.
   const handleCopyCode = () => {
     if (course?.enrollment_code) {
@@ -540,6 +590,12 @@ const CourseDetail: React.FC = () => {
                 Schedule
               </Link>
               {isTeacher && (
+                <button onClick={openEnrollEditor} className="btn-secondary" title="Extend or reopen enrollment at any time">
+                  <Users className="w-4 h-4" />
+                  Edit enrollment
+                </button>
+              )}
+              {isTeacher && (
                 <Link
                   to={`/course/${course.id}/graph`}
                   id="explore-graph-btn"
@@ -550,6 +606,37 @@ const CourseDetail: React.FC = () => {
                 </Link>
               )}
             </div>
+
+            {showEnrollEdit && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" onClick={() => setShowEnrollEdit(false)}>
+                <div className="w-full max-w-sm bg-surface border border-border rounded-2xl p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                  <h3 className="text-lg font-bold text-text-primary mb-1">Edit enrollment</h3>
+                  <p className="text-xs text-text-muted mb-4">Students can join until the end date, and only while enrollment is Open.</p>
+                  <label className="block text-xs font-semibold text-text-muted mb-1">Enrollment ends</label>
+                  <input
+                    type="date"
+                    value={enrollEnd}
+                    onChange={(e) => setEnrollEnd(e.target.value)}
+                    className="w-full mb-4 px-3 py-2 rounded-lg border border-border bg-background text-text-primary text-sm"
+                  />
+                  <label className="block text-xs font-semibold text-text-muted mb-1">Status</label>
+                  <select
+                    value={enrollStatus}
+                    onChange={(e) => setEnrollStatus(e.target.value)}
+                    className="w-full mb-5 px-3 py-2 rounded-lg border border-border bg-background text-text-primary text-sm"
+                  >
+                    <option value="Open">Open</option>
+                    <option value="Closed">Closed</option>
+                  </select>
+                  <div className="flex justify-end gap-2">
+                    <button onClick={() => setShowEnrollEdit(false)} className="btn-secondary" disabled={savingEnroll}>Cancel</button>
+                    <button onClick={handleSaveEnrollment} className="btn-primary" disabled={savingEnroll}>
+                      {savingEnroll ? 'Saving…' : 'Save'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Quick Stats Row */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t border-border">
@@ -671,6 +758,18 @@ const CourseDetail: React.FC = () => {
                     ? 'Indexed for semantic search and used to ground generated study material and grading.'
                     : 'Not indexed for search. Used to keep extracted concepts inside the syllabus scope and consistently named.'}
                 </p>
+
+                {uploadKind === 'outline' && (
+                  <div className="flex flex-wrap items-center gap-2 mb-3 rounded-xl border border-primary/20 bg-primary-muted px-3 py-2">
+                    <span className="text-[12px] text-text-secondary flex-1 min-w-[200px]">
+                      No outline yet? Use the HEC-style template (CLOs with Bloom's level and PLO, weekly plan, assessment scheme).
+                      Filled in and uploaded, it gives cleaner CLOs and schedule.
+                    </span>
+                    <button type="button" onClick={handleDownloadOutlineTemplate} className="btn-ghost text-xs px-3 py-1.5">
+                      Download template (.docx)
+                    </button>
+                  </div>
+                )}
 
                 <div className="border-2 border-dashed border-border rounded-xl p-8 text-center bg-background hover:border-primary/40 hover:bg-primary-muted/30 transition-all relative">
                   <input
@@ -885,6 +984,15 @@ const CourseDetail: React.FC = () => {
               Explore Graph
             </Link>
           </div>
+        )}
+
+        {/* Outline-first, chapter-aware generation: outline -> chapters/topics -> content
+            per chapter -> concepts. Results flow into the same review pipeline below. */}
+        {isTeacher && (
+          <>
+            <CurriculumPanel courseId={idNum} onJobStarted={() => fetchData(true)} />
+            <ChapterHierarchyTree courseId={idNum} refreshKey={pipelineJobs.length + (latestJob?.status === 'Merged' ? 1 : 0)} />
+          </>
         )}
 
         {/* Reviewed AI Pipeline (Teacher only) */}

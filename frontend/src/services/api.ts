@@ -89,6 +89,15 @@ api.interceptors.response.use(
   async (error) => {
     const config = error.config;
     const isAuthExempt = !config || REFRESH_EXEMPT_PATHS.some((p) => config.url?.includes(p));
+    // A session for an unverified account: drop it and send them to verification.
+    if (
+      error.response?.status === 403 && !isAuthExempt &&
+      /verify your email/i.test(String(error.response?.data?.detail ?? ''))
+    ) {
+      clearStoredAuth();
+      window.location.assign('/verify-email');
+      return Promise.reject(error);
+    }
     if (error.response?.status !== 401 || isAuthExempt || config._retriedAfterRefresh) {
       return Promise.reject(error);
     }
@@ -575,6 +584,11 @@ export const courseCoordinatorService = {
 
 // Course Services
 export const courseService = {
+  // Downloads the HEC-style course outline template (.docx) pre-filled for this course.
+  downloadOutlineTemplate: async (courseId: number): Promise<Blob> => {
+    const res = await api.get(`/courses/${courseId}/outline-template`, { responseType: 'blob', cache: false } as any);
+    return res.data;
+  },
   // Creates a course.
   create: async (courseData: any) => {
     const res = await api.post('/courses', courseData);
@@ -628,6 +642,8 @@ export interface ChatMessageItem {
   role: string;
   content: string;
   created_at: string;
+  // Course material the reply was grounded on (RAG); only present on a freshly received reply.
+  sources?: { citation: string; score: number }[];
 }
 
 // AI Assistant Services - a single ongoing per-user chat thread backed by OpenAI
@@ -690,10 +706,21 @@ export const uploadService = {
   //                extraction as scope context instead. Uploading an outline AS
   //                material is what previously put "Credit Hours" and "Halliday"
   //                into the concept graph as if they were concepts.
-  uploadFile: async (courseId: number, file: File, materialKind: 'material' | 'outline' = 'material') => {
+  uploadFile: async (
+    courseId: number,
+    file: File,
+    materialKind: 'material' | 'outline' = 'material',
+    // Outline chapters this material covers (see curriculumService). `chaptersComplete`
+    // is the teacher's confirmation that the file holds the WHOLE of each chapter.
+    chapters?: { chapterIds: number[]; chaptersComplete?: boolean },
+  ) => {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('material_kind', materialKind);
+    if (chapters && chapters.chapterIds.length > 0) {
+      formData.append('chapter_ids', chapters.chapterIds.join(','));
+      formData.append('chapters_complete', String(chapters.chaptersComplete ?? true));
+    }
     const res = await api.post(`/files/upload/${courseId}`, formData, {
       headers: {
         'Content-Type': 'multipart/form-data',
@@ -2278,7 +2305,11 @@ export const questionBankService = {
   // AI-generates validated questions for a concept.
   generate: async (
     courseId: number,
-    data: { concept_node_id: string; question_type: QuestionType; count?: number; difficulty?: string }
+    data: {
+      concept_node_id: string; question_type: QuestionType; count?: number; difficulty?: string;
+      /** Only use what these outline chapters teach about the concept; omit for the whole course. */
+      chapter_numbers?: number[];
+    }
   ): Promise<BankQuestion[]> => {
     // Writing several questions with validated answer keys, with up to 3 retries.
     const res = await api.post(`/courses/${courseId}/question-bank/generate`, data, { timeout: 120000 });
@@ -2695,6 +2726,85 @@ export const analyticsService = {
   // Student's progress across courses.
   getMyProgress: async (): Promise<MyCourseProgress[]> => {
     const res = await api.get('/analytics/my-progress');
+    return res.data;
+  },
+};
+
+// ── Curriculum: outline (chapters/topics) -> chapter content -> hierarchy ─────
+export interface OutlineChapter {
+  id: number;
+  number: number;
+  title: string;
+  status: 'Draft' | 'Approved';
+  topics: string[];
+}
+export interface OutlineState {
+  status: 'None' | 'Draft' | 'Approved';
+  chapters: OutlineChapter[];
+}
+export interface ChapterCoverageFile {
+  file_id: number;
+  filename: string;
+  /** "pending" | "heading" | "whole_file" | "unresolved" */
+  method: string;
+  complete: boolean;
+  file_status: string;
+}
+export interface ChapterCoverage {
+  chapter_id: number;
+  number: number;
+  title: string;
+  /** True only when the chapter's text was located in a complete, processed upload. */
+  ready: boolean;
+  files: ChapterCoverageFile[];
+}
+export interface HierarchyConcept {
+  id: string;
+  name: string;
+  chapter_summary: string;
+  /** True when the chapter re-uses the concept without adding anything new. */
+  adds_nothing: boolean;
+}
+export interface HierarchyChapter {
+  number: number;
+  title: string;
+  topics: Array<{ name: string; concepts: HierarchyConcept[] }>;
+}
+
+export const curriculumService = {
+  getOutline: async (courseId: number): Promise<OutlineState> => {
+    const res = await api.get(`/curriculum/${courseId}/outline`);
+    return res.data;
+  },
+  // Proposes chapters + topics (a DRAFT) from the uploaded course outline.
+  generateOutline: async (courseId: number): Promise<OutlineState> => {
+    const res = await api.post(`/curriculum/${courseId}/outline/generate`, {}, { timeout: 90000 });
+    return res.data;
+  },
+  saveOutline: async (courseId: number, chapters: Array<{ title: string; topics: string[] }>): Promise<OutlineState> => {
+    const res = await api.put(`/curriculum/${courseId}/outline`, { chapters });
+    return res.data;
+  },
+  approveOutline: async (courseId: number): Promise<OutlineState> => {
+    const res = await api.post(`/curriculum/${courseId}/outline/approve`);
+    return res.data;
+  },
+  // Assigns an already-uploaded file to the chapters it covers.
+  declareChapters: async (fileId: number, chapterIds: number[], complete = true) => {
+    const res = await api.post(`/curriculum/files/${fileId}/chapters`, { chapter_ids: chapterIds, complete });
+    return res.data;
+  },
+  getCoverage: async (courseId: number): Promise<{ chapters: ChapterCoverage[] }> => {
+    const res = await api.get(`/curriculum/${courseId}/coverage`);
+    return res.data;
+  },
+  // Starts concept generation for the chosen chapters only.
+  generate: async (courseId: number, chapterIds: number[], teacherNotes?: string) => {
+    const res = await api.post(`/curriculum/${courseId}/generate`, { chapter_ids: chapterIds, teacher_notes: teacherNotes });
+    return res.data as { job_id: number; status: string; chapters: number[] };
+  },
+  getHierarchy: async (courseId: number): Promise<{ chapters: HierarchyChapter[] }> => {
+    const res = await api.get(`/curriculum/${courseId}/hierarchy`);
     return res.data;
   },
 };

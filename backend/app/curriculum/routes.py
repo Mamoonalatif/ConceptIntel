@@ -1,0 +1,203 @@
+# Outline-first curriculum API: parse the university outline into chapters/topics, let a
+# teacher review and approve them, assign uploaded PDFs to chapters, and start
+# chapter-aware concept generation. See app/curriculum/service.py for the flow.
+import logging
+from typing import List, Optional
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.auth.routes import get_current_teacher, get_current_user
+from app.courses.access import assert_course_access
+from app.curriculum import service
+from app.curriculum.outline_parser import parse_outline_structure, sanitize_structure
+from app.curriculum.runner import run_hierarchy_job
+from app.database.connection import get_db
+from app.database.models import Course, GraphBuildJob, GraphBuildJobChapter, UploadedFile, User
+from app.knowledge_graph.services import neo4j_service
+
+logger = logging.getLogger("conceptintel.curriculum")
+
+router = APIRouter(prefix="/curriculum", tags=["Curriculum"])
+
+# Job statuses meaning a run is still active (same set the flat pipeline uses).
+NON_TERMINAL_STATUSES = ("Queued", "ExtractingText", "CleaningAndStructuring", "Diffing",
+                         "AwaitingTeacherReview", "AwaitingCoordinatorApproval")
+
+
+class OutlineChapterIn(BaseModel):
+    title: str
+    topics: List[str] = []
+
+
+class OutlineIn(BaseModel):
+    chapters: List[OutlineChapterIn]  # in outline order; numbered 1..n by position
+
+
+class DeclareChaptersIn(BaseModel):
+    chapter_ids: List[int]
+    # The teacher's confirmation that the file contains the WHOLE of each chapter.
+    complete: bool = True
+
+
+class GenerateIn(BaseModel):
+    chapter_ids: List[int]
+    teacher_notes: Optional[str] = None
+
+
+def _teacher_course(db: Session, course_id: int, teacher: User) -> Course:
+    course = db.query(Course).filter(Course.id == course_id, Course.teacher_id == teacher.id).first()
+    if not course:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Course not found or you are not the instructor.")
+    return course
+
+
+def _catalog_id(course: Course) -> int:
+    if course.catalog_id is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "This course is not linked to a catalog course, so it has no shared outline yet.",
+        )
+    return course.catalog_id
+
+
+def _outline_response(db: Session, catalog_id: int) -> dict:
+    chapters = service.get_outline(db, catalog_id)
+    return {"status": service.outline_status(chapters), "chapters": service.serialize_outline(chapters)}
+
+
+@router.get("/{course_id}/outline")
+def get_outline(course_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """The chapter/topic structure and whether it is None / Draft / Approved."""
+    course = db.query(Course).filter(Course.id == course_id).first()
+    if not course:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Course not found.")
+    assert_course_access(db, course, user)
+    if course.catalog_id is None:
+        return {"status": "None", "chapters": []}
+    return _outline_response(db, course.catalog_id)
+
+
+@router.post("/{course_id}/outline/generate")
+def generate_outline(course_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
+    """Step 1: reads the uploaded course outline and proposes chapters + topics as a DRAFT."""
+    course = _teacher_course(db, course_id, teacher)
+    catalog_id = _catalog_id(course)
+    files = db.query(UploadedFile).filter(
+        UploadedFile.course_id == course_id, UploadedFile.status == "Completed",
+        UploadedFile.material_kind == "outline",
+    ).order_by(UploadedFile.id).all()
+    text = "\n\n".join(f.extracted_text for f in files if f.extracted_text)
+    if not text.strip():
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Upload the course outline (as 'outline') and wait for it to finish processing first.",
+        )
+    try:
+        structure = parse_outline_structure(text)
+    except RuntimeError as e:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e))
+    if not structure:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "No chapters or topics could be found in the outline. You can add them by hand.",
+        )
+    service.save_outline(db, catalog_id, structure, source_file_id=files[0].id)
+    return _outline_response(db, catalog_id)
+
+
+@router.put("/{course_id}/outline")
+def edit_outline(course_id: int, body: OutlineIn, db: Session = Depends(get_db),
+                 teacher: User = Depends(get_current_teacher)):
+    """Step 2: the teacher's corrected structure. Returns the outline to Draft."""
+    course = _teacher_course(db, course_id, teacher)
+    catalog_id = _catalog_id(course)
+    structure = sanitize_structure({"chapters": [c.model_dump() for c in body.chapters]})
+    if not structure:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The outline needs at least one chapter with a title.")
+    service.save_outline(db, catalog_id, structure)
+    return _outline_response(db, catalog_id)
+
+
+@router.post("/{course_id}/outline/approve")
+def approve_outline(course_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
+    """Step 2: confirms the structure. Content can only be uploaded against an approved outline."""
+    course = _teacher_course(db, course_id, teacher)
+    catalog_id = _catalog_id(course)
+    service.approve_outline(db, catalog_id)
+    return _outline_response(db, catalog_id)
+
+
+@router.post("/files/{file_id}/chapters")
+def declare_chapters(file_id: int, body: DeclareChaptersIn, db: Session = Depends(get_db),
+                     teacher: User = Depends(get_current_teacher)):
+    """Step 3: say which chapters an uploaded file covers. One chapter = the file is that
+    chapter; several = the file is scanned for where each one starts."""
+    file = db.query(UploadedFile).filter(UploadedFile.id == file_id).first()
+    if not file:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found.")
+    course = _teacher_course(db, file.course_id, teacher)
+    rows = service.declare_file_chapters(db, file, _catalog_id(course), body.chapter_ids, body.complete)
+    return {"file_id": file.id, "segments": [_segment_json(r) for r in rows]}
+
+
+def _segment_json(r) -> dict:
+    return {"chapter_id": r.chapter_id, "method": r.method, "complete": r.complete,
+            "start_char": r.start_char, "end_char": r.end_char}
+
+
+@router.get("/{course_id}/coverage")
+def get_coverage(course_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
+    """Per chapter: uploaded files, whether the chapter was located, and whether it is `ready`."""
+    course = _teacher_course(db, course_id, teacher)
+    return {"chapters": service.chapter_coverage(db, course_id, _catalog_id(course))}
+
+
+@router.post("/{course_id}/generate", status_code=status.HTTP_202_ACCEPTED)
+def generate_concepts(course_id: int, body: GenerateIn, background_tasks: BackgroundTasks,
+                      db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
+    """Step 4: generates topics' concepts for the chosen chapters only. The result is a
+    revision that goes through the usual teacher review and coordinator approval."""
+    course = _teacher_course(db, course_id, teacher)
+    catalog_id = _catalog_id(course)
+    chapters = service.validate_generation_request(db, course_id, catalog_id, body.chapter_ids)
+
+    active = db.query(GraphBuildJob).filter(
+        GraphBuildJob.course_id == course_id, GraphBuildJob.status.in_(NON_TERMINAL_STATUSES)).first()
+    if active:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"A pipeline run (job #{active.id}, status '{active.status}') is already in progress for "
+            "this course. Wait for it to finish, or review/reject it, before starting another.",
+        )
+    job = GraphBuildJob(catalog_id=catalog_id, course_id=course_id, triggered_by_teacher_id=teacher.id,
+                        teacher_notes=body.teacher_notes, status="Queued")
+    db.add(job)
+    db.flush()
+    db.add_all(GraphBuildJobChapter(job_id=job.id, chapter_id=c.id) for c in chapters)
+    db.commit()
+    background_tasks.add_task(_run_safely, job.id)
+    return {"job_id": job.id, "status": job.status, "chapters": [c.number for c in chapters]}
+
+
+def _run_safely(job_id: int) -> None:
+    try:
+        run_hierarchy_job(job_id)
+    except Exception:  # the runner already marked the job Failed and logged why
+        pass
+
+
+@router.get("/{course_id}/hierarchy")
+def get_hierarchy(course_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Approved chapters -> topics -> concepts (with each chapter's context) from the graph."""
+    course = db.query(Course).filter(Course.id == course_id).first()
+    if not course:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Course not found.")
+    assert_course_access(db, course, user)
+    if course.catalog_id is None:
+        return {"chapters": []}
+    try:
+        return {"chapters": neo4j_service.get_catalog_hierarchy(course.catalog_id, strict=True)}
+    except ConnectionError as e:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(e))

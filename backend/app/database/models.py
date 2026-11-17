@@ -1616,3 +1616,73 @@ class DailyGenerationUsage(Base):
     usage_date = Column(Date, nullable=False, index=True)
     count = Column(Integer, nullable=False, default=0)
 
+
+
+# ── Outline structure (Chapter -> Topic) ─────────────────────────────────────
+# The course outline's own chapter/topic skeleton. Keyed by catalog_id (like the
+# concept graph) so every section of one catalog course shares one structure. It is
+# the authority for the hierarchy: concepts are only ever generated UNDER a chapter
+# and topic that exist here, so the generation step can never invent structure.
+
+class OutlineChapter(Base):
+    """One chapter of the university's outline. `status`: "Draft" until a teacher
+    approves the parsed outline, then "Approved" - concept generation requires Approved."""
+    __tablename__ = "outline_chapters"
+    __table_args__ = (UniqueConstraint("catalog_id", "number", name="uq_outline_chapter_number"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    catalog_id = Column(Integer, ForeignKey("course_catalog.id"), nullable=False, index=True)
+    number = Column(Integer, nullable=False)       # 1-based position in the outline
+    title = Column(String, nullable=False)
+    status = Column(String, nullable=False, default="Draft")  # "Draft" | "Approved"
+    source_file_id = Column(Integer, ForeignKey("uploaded_files.id"), nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+
+    topics = relationship(
+        "OutlineTopic", back_populates="chapter",
+        cascade="all, delete-orphan", order_by="OutlineTopic.order_index",
+    )
+
+
+class OutlineTopic(Base):
+    """One topic listed under a chapter in the outline (a heading, not yet a concept)."""
+    __tablename__ = "outline_topics"
+
+    id = Column(Integer, primary_key=True, index=True)
+    chapter_id = Column(Integer, ForeignKey("outline_chapters.id"), nullable=False, index=True)
+    order_index = Column(Integer, nullable=False, default=0)
+    name = Column(String, nullable=False)
+
+    chapter = relationship("OutlineChapter", back_populates="topics")
+
+
+class FileChapterSegment(Base):
+    """Which chapter(s) an uploaded material file covers, and where each one sits in
+    its extracted text. Rows are created when the teacher declares the chapters at
+    upload time (start/end NULL), then filled in by the segmenter, which tracks which
+    chapter it is currently in while it scans the text. `complete` records that the
+    teacher confirmed the file holds the WHOLE chapter - concepts are only generated
+    from complete chapters."""
+    __tablename__ = "file_chapter_segments"
+    __table_args__ = (UniqueConstraint("file_id", "chapter_id", name="uq_file_chapter"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    file_id = Column(Integer, ForeignKey("uploaded_files.id"), nullable=False, index=True)
+    chapter_id = Column(Integer, ForeignKey("outline_chapters.id"), nullable=False, index=True)
+    start_char = Column(Integer, nullable=True)
+    end_char = Column(Integer, nullable=True)
+    # "pending" (declared, not segmented) | "heading" (boundary found by a heading) |
+    # "whole_file" (only chapter declared, so the file is the chapter) | "unresolved"
+    # (declared but its start was not found - the teacher must fix it)
+    method = Column(String, nullable=False, default="pending")
+    complete = Column(Boolean, nullable=False, default=True)
+
+
+class GraphBuildJobChapter(Base):
+    """The chapters a hierarchical graph-build job was asked to generate concepts for."""
+    __tablename__ = "graph_build_job_chapters"
+    __table_args__ = (UniqueConstraint("job_id", "chapter_id", name="uq_job_chapter"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    job_id = Column(Integer, ForeignKey("graph_build_jobs.id"), nullable=False, index=True)
+    chapter_id = Column(Integer, ForeignKey("outline_chapters.id"), nullable=False, index=True)

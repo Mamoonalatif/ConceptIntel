@@ -1,0 +1,264 @@
+"""Database-side logic for the outline-first flow:
+
+    1. outline uploaded            -> generate_outline_draft  (Chapter/Topic DRAFT)
+    2. teacher reviews/edits       -> save_outline, approve_outline
+    3. content PDF uploaded        -> declare_file_chapters   (which chapters is this?)
+                                      segment_file            (where does each start?)
+    4. teacher starts generation   -> validate_generation_request -> hierarchy_runner
+
+Concept generation is gated on every step: no approved outline, no declared chapters,
+or a chapter whose start could not be found in the PDF means no concepts for it.
+"""
+import logging
+from typing import Any, Dict, List, Optional
+
+from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.curriculum.segmenter import ChapterRef, segment_text
+from app.database.models import (
+    FileChapterSegment, GraphBuildJobChapter, OutlineChapter, OutlineTopic, UploadedFile,
+)
+
+logger = logging.getLogger("conceptintel.curriculum")
+
+
+def _bad(code: int, detail: str) -> HTTPException:
+    return HTTPException(status_code=code, detail=detail)
+
+
+# ── outline ──────────────────────────────────────────────────────────────────
+
+def get_outline(db: Session, catalog_id: int) -> List[OutlineChapter]:
+    return (
+        db.query(OutlineChapter).filter(OutlineChapter.catalog_id == catalog_id)
+        .order_by(OutlineChapter.number).all()
+    )
+
+
+def outline_status(chapters: List[OutlineChapter]) -> str:
+    """"None" (no outline yet), "Draft" or "Approved"."""
+    if not chapters:
+        return "None"
+    return "Approved" if all(c.status == "Approved" for c in chapters) else "Draft"
+
+
+def serialize_outline(chapters: List[OutlineChapter]) -> List[Dict[str, Any]]:
+    return [
+        {"id": c.id, "number": c.number, "title": c.title, "status": c.status,
+         "topics": [t.name for t in c.topics]}
+        for c in chapters
+    ]
+
+
+def _chapter_ids(db: Session, catalog_id: int) -> List[int]:
+    return [c.id for c in get_outline(db, catalog_id)]
+
+
+def _outline_in_use(db: Session, catalog_id: int) -> bool:
+    ids = _chapter_ids(db, catalog_id)
+    if not ids:
+        return False
+    return bool(
+        db.query(FileChapterSegment.id).filter(FileChapterSegment.chapter_id.in_(ids)).first()
+        or db.query(GraphBuildJobChapter.id).filter(GraphBuildJobChapter.chapter_id.in_(ids)).first()
+    )
+
+
+def save_outline(
+    db: Session, catalog_id: int, structure: List[Dict[str, Any]], source_file_id: Optional[int] = None,
+) -> List[OutlineChapter]:
+    """Writes a (sanitized) chapter/topic structure as the DRAFT outline.
+
+    Once uploads or jobs reference the chapters, the chapter SET is frozen (deleting a
+    chapter would orphan them): titles and topics can still be edited in place, but
+    adding/removing chapters is refused. Any save returns the outline to Draft - the
+    teacher re-approves what they changed."""
+    existing = {c.number: c for c in get_outline(db, catalog_id)}
+    new_numbers = {c["number"] for c in structure}
+    if _outline_in_use(db, catalog_id) and set(existing) != new_numbers:
+        raise _bad(
+            status.HTTP_409_CONFLICT,
+            "Content has already been uploaded against this outline's chapters, so chapters can't be "
+            "added or removed. You can still rename chapters and edit their topics.",
+        )
+    for number, ch in list(existing.items()):
+        if number not in new_numbers:
+            db.delete(ch)
+    db.flush()
+    for item in structure:
+        ch = existing.get(item["number"])
+        if ch is None:
+            ch = OutlineChapter(catalog_id=catalog_id, number=item["number"], title=item["title"])
+            db.add(ch)
+        ch.title = item["title"]
+        ch.status = "Draft"
+        if source_file_id is not None:
+            ch.source_file_id = source_file_id
+        ch.topics.clear()
+        db.flush()
+        for i, name in enumerate(item.get("topics") or []):
+            ch.topics.append(OutlineTopic(order_index=i, name=name))
+    db.commit()
+    return get_outline(db, catalog_id)
+
+
+def approve_outline(db: Session, catalog_id: int) -> List[OutlineChapter]:
+    chapters = get_outline(db, catalog_id)
+    if not chapters:
+        raise _bad(status.HTTP_400_BAD_REQUEST, "There is no outline structure to approve yet.")
+    for c in chapters:
+        c.status = "Approved"
+    db.commit()
+    return chapters
+
+
+def require_approved_outline(db: Session, catalog_id: int) -> List[OutlineChapter]:
+    chapters = get_outline(db, catalog_id)
+    if outline_status(chapters) != "Approved":
+        raise _bad(
+            status.HTTP_409_CONFLICT,
+            "Review and approve the course outline's chapters and topics first - course content is "
+            "assigned to those chapters.",
+        )
+    return chapters
+
+
+# ── declaring + segmenting a file ────────────────────────────────────────────
+
+def check_chapter_ids(db: Session, catalog_id: int, chapter_ids: List[int]) -> List[int]:
+    """Validates a declaration BEFORE a file is stored: the outline must be approved
+    and every id must belong to it. Returns the de-duplicated ids."""
+    chapters = require_approved_outline(db, catalog_id)
+    valid = {c.id for c in chapters}
+    ids = list(dict.fromkeys(chapter_ids))
+    if not ids:
+        raise _bad(status.HTTP_400_BAD_REQUEST, "Pick at least one chapter this file covers.")
+    unknown = [i for i in ids if i not in valid]
+    if unknown:
+        raise _bad(status.HTTP_400_BAD_REQUEST, f"Chapter id(s) {unknown} are not part of this course's outline.")
+    return ids
+
+
+def declare_file_chapters(
+    db: Session, file: UploadedFile, catalog_id: int, chapter_ids: List[int], complete: bool = True,
+) -> List[FileChapterSegment]:
+    """Records which outline chapters `file` covers. `complete` is the teacher's
+    confirmation that the file holds the WHOLE of each declared chapter; only complete
+    chapters are used for concept generation. Replaces any earlier declaration."""
+    if file.material_kind != "material":
+        raise _bad(status.HTTP_400_BAD_REQUEST, "Only course material files can be assigned to chapters.")
+    ids = check_chapter_ids(db, catalog_id, chapter_ids)
+
+    db.query(FileChapterSegment).filter(FileChapterSegment.file_id == file.id).delete()
+    rows = [FileChapterSegment(file_id=file.id, chapter_id=i, method="pending", complete=complete) for i in ids]
+    db.add_all(rows)
+    db.commit()
+    if file.status == "Completed" and file.extracted_text:
+        segment_file(db, file.id)
+    return get_file_segments(db, file.id)
+
+
+def segment_file(db: Session, file_id: int) -> List[FileChapterSegment]:
+    """Finds where each declared chapter sits in the file's extracted text. Safe to call
+    repeatedly; a no-op for a file with no declaration or no text yet."""
+    file = db.query(UploadedFile).filter(UploadedFile.id == file_id).first()
+    rows = get_file_segments(db, file_id)
+    if not file or not rows or not file.extracted_text:
+        return rows
+    chapter_by_id = {c.id: c for c in db.query(OutlineChapter).filter(
+        OutlineChapter.id.in_([r.chapter_id for r in rows])).all()}
+    refs = [ChapterRef(id=c.id, number=c.number, title=c.title) for c in chapter_by_id.values()]
+    for seg in segment_text(file.extracted_text, refs):
+        row = next(r for r in rows if r.chapter_id == seg.chapter_id)
+        row.start_char, row.end_char, row.method = seg.start_char, seg.end_char, seg.method
+    db.commit()
+    unresolved = [chapter_by_id[r.chapter_id].number for r in rows if r.method == "unresolved"]
+    if unresolved:
+        logger.warning("File %s: could not find the start of chapter(s) %s", file_id, unresolved)
+    return rows
+
+
+def get_file_segments(db: Session, file_id: int) -> List[FileChapterSegment]:
+    return (
+        db.query(FileChapterSegment).filter(FileChapterSegment.file_id == file_id)
+        .order_by(FileChapterSegment.chapter_id).all()
+    )
+
+
+# ── coverage + generation gate ───────────────────────────────────────────────
+
+def chapter_coverage(db: Session, course_id: int, catalog_id: int) -> List[Dict[str, Any]]:
+    """For each outline chapter: which of THIS course's files cover it and whether the
+    chapter's text could be located. `ready` = at least one complete, located segment
+    in a fully-processed file - the only state that allows concept generation."""
+    out = []
+    for ch in get_outline(db, catalog_id):
+        rows = (
+            db.query(FileChapterSegment, UploadedFile)
+            .join(UploadedFile, UploadedFile.id == FileChapterSegment.file_id)
+            .filter(FileChapterSegment.chapter_id == ch.id, UploadedFile.course_id == course_id)
+            .all()
+        )
+        files = [
+            {"file_id": f.id, "filename": f.filename, "method": s.method, "complete": s.complete,
+             "file_status": f.status}
+            for s, f in rows
+        ]
+        ready = any(
+            f["method"] in ("heading", "whole_file") and f["complete"] and f["file_status"] == "Completed"
+            for f in files
+        )
+        out.append({"chapter_id": ch.id, "number": ch.number, "title": ch.title, "ready": ready, "files": files})
+    return out
+
+
+def validate_generation_request(db: Session, course_id: int, catalog_id: int, chapter_ids: List[int]) -> List[OutlineChapter]:
+    """Returns the selected chapters (outline order) or raises a 4xx explaining exactly
+    what is missing. Concepts are only generated for chapters that pass."""
+    chapters = require_approved_outline(db, catalog_id)
+    by_id = {c.id: c for c in chapters}
+    ids = list(dict.fromkeys(chapter_ids))
+    if not ids:
+        raise _bad(status.HTTP_400_BAD_REQUEST, "Choose at least one chapter to generate concepts for.")
+    unknown = [i for i in ids if i not in by_id]
+    if unknown:
+        raise _bad(status.HTTP_400_BAD_REQUEST, f"Chapter id(s) {unknown} are not part of this course's outline.")
+    coverage = {c["chapter_id"]: c for c in chapter_coverage(db, course_id, catalog_id)}
+    problems = []
+    for i in ids:
+        cov = coverage[i]
+        if cov["ready"]:
+            continue
+        if not cov["files"]:
+            problems.append(f"Chapter {cov['number']} ({cov['title']}): no content uploaded for it")
+        elif any(f["method"] == "unresolved" for f in cov["files"]):
+            problems.append(f"Chapter {cov['number']} ({cov['title']}): its start could not be found in the uploaded PDF")
+        elif not all(f["complete"] for f in cov["files"]):
+            problems.append(f"Chapter {cov['number']} ({cov['title']}): the upload is not marked as the whole chapter")
+        else:
+            problems.append(f"Chapter {cov['number']} ({cov['title']}): its file has not finished processing")
+    if problems:
+        raise _bad(
+            status.HTTP_400_BAD_REQUEST,
+            "Concepts can only be generated from complete chapters. " + "; ".join(problems) + ".",
+        )
+    return sorted((by_id[i] for i in ids), key=lambda c: c.number)
+
+
+def chapter_texts(db: Session, course_id: int, chapter_ids: List[int]) -> Dict[int, str]:
+    """{chapter_id: text} - the located text of each chapter, joined across files."""
+    texts: Dict[int, List[str]] = {i: [] for i in chapter_ids}
+    rows = (
+        db.query(FileChapterSegment, UploadedFile)
+        .join(UploadedFile, UploadedFile.id == FileChapterSegment.file_id)
+        .filter(
+            FileChapterSegment.chapter_id.in_(chapter_ids), UploadedFile.course_id == course_id,
+            UploadedFile.status == "Completed", FileChapterSegment.complete.is_(True),
+            FileChapterSegment.method.in_(("heading", "whole_file")),
+        ).all()
+    )
+    for seg, f in rows:
+        if f.extracted_text and seg.start_char is not None and seg.end_char is not None:
+            texts[seg.chapter_id].append(f.extracted_text[seg.start_char:seg.end_char])
+    return {i: "\n\n".join(parts) for i, parts in texts.items()}

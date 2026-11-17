@@ -38,12 +38,46 @@ class ConceptDiffItem(BaseModel):
     is_new: bool = True  # False if it matched an existing concept already in the catalog graph
 
 
+# ── Hierarchy (Chapter -> Topic -> Concept) pieces of a diff. All optional/defaulted so
+# diffs saved before the hierarchy existed still validate. ──────────────────────────
+class OutlineTopicItem(BaseModel):
+    name: str
+
+
+class OutlineChapterItem(BaseModel):
+    number: int
+    title: str
+    topics: List[OutlineTopicItem] = []
+
+
+class TopicConceptLink(BaseModel):
+    """Topic COVERS concept - for a concept that is new OR already in the graph."""
+    chapter_number: int
+    topic_name: str
+    concept_name: str
+
+
+class ChapterContextItem(BaseModel):
+    """What one chapter says about one concept. `adds_nothing` marks a chapter that
+    merely re-uses an existing concept: the link is kept, the summary stays empty."""
+    concept_name: str
+    chapter_number: int
+    summary: str = ""
+    learning_outcomes: str = ""
+    adds_nothing: bool = False
+    linked_existing: bool = False  # concept already existed (graph or earlier chapter)
+
+
 # The proposed set of concept changes plus summary counts.
 class GraphDiff(BaseModel):
     concepts: List[ConceptDiffItem] = []
     new_concept_count: int = 0
     matched_existing_count: int = 0
     new_relationship_count: int = 0
+    # Present only for hierarchical (chapter-aware) runs.
+    chapters: List[OutlineChapterItem] = []
+    topic_links: List[TopicConceptLink] = []
+    chapter_contexts: List[ChapterContextItem] = []
 
 
 # API view of a proposed graph revision and its teacher/coordinator review state.

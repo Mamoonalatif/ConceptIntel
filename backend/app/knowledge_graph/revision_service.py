@@ -344,6 +344,27 @@ def merge_diff_into_graph(catalog_id: int, diff: GraphDiff) -> None:
     ]
     neo4j_service.create_prerequisite_relationships_bulk(catalog_id, relationship_rows)
 
+    # Chapter -> Topic -> Concept layer (chapter-aware runs only). Order matters: the
+    # Chapter/Topic nodes and the Concept nodes above must exist before the links and
+    # contexts that MATCH them.
+    if diff.chapters:
+        neo4j_service.merge_outline_hierarchy_bulk(
+            catalog_id,
+            [{"number": c.number, "title": c.title, "topics": [{"name": t.name} for t in c.topics]}
+             for c in diff.chapters],
+        )
+        neo4j_service.link_topic_concepts_bulk(
+            catalog_id,
+            [{"chapter_number": l.chapter_number, "topic_name": l.topic_name, "concept_name": l.concept_name}
+             for l in diff.topic_links],
+        )
+        neo4j_service.upsert_chapter_contexts_bulk(
+            catalog_id,
+            [{"concept_name": c.concept_name, "chapter_number": c.chapter_number, "summary": c.summary,
+              "learning_outcomes": c.learning_outcomes, "adds_nothing": c.adds_nothing}
+             for c in diff.chapter_contexts],
+        )
+
 
 def propose_edit(
     db: Session, catalog_id: int, course_id: int, teacher_id: int,
