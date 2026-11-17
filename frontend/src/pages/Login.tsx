@@ -168,8 +168,11 @@ const Login: React.FC = () => {
       }
       navigate(redirect || dashboardPathForRole(data.role));
     } catch (err: any) {
+      if (err.response?.status === 403 && /verify your email/i.test(apiErrorMessage(err, ''))) {
+        navigate(`/verify-email?email=${encodeURIComponent(email)}`);
+        return;
+      }
       setError(apiErrorMessage(err, 'Invalid email or password'));
-      setUnverified(err.response?.status === 403 && /verify your email/i.test(apiErrorMessage(err, '')));
       setLoading(false);
     }
   };

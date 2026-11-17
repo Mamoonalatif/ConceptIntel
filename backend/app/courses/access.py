@@ -6,10 +6,40 @@ view/search/download each other's course material just by guessing course IDs.
 """
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
-from app.database.models import Course, Enrollment, User
+from app.database.models import (
+    Course, CourseCatalog, CourseCoordinatorAssignment, Enrollment,
+    ProgramCoordinatorAssignment, User,
+)
 
 OVERSIGHT_ROLES = ("admin", "program_coordinator", "course_coordinator")
 ACTIVE_ENROLLMENT_STATUSES = ("Active", "Completed")
+
+
+def coordinator_covers_course(db: Session, course: Course, user: User) -> bool:
+    """True when a coordinator is actually assigned to this course: a Course
+    Coordinator via its catalog subject (or a legacy section-level row), or a
+    Program Coordinator via the program its catalog subject belongs to. Being a
+    coordinator is not a blanket pass - only the courses assigned to them."""
+    if course.catalog_id is not None and db.query(CourseCoordinatorAssignment.id).filter(
+        CourseCoordinatorAssignment.user_id == user.id,
+        CourseCoordinatorAssignment.catalog_id == course.catalog_id,
+    ).first():
+        return True
+    if db.query(CourseCoordinatorAssignment.id).filter(
+        CourseCoordinatorAssignment.user_id == user.id,
+        CourseCoordinatorAssignment.course_id == course.id,
+    ).first():
+        return True
+    if course.catalog_id is not None:
+        program_id = db.query(CourseCatalog.program_id).filter(
+            CourseCatalog.id == course.catalog_id
+        ).scalar()
+        if program_id is not None and db.query(ProgramCoordinatorAssignment.id).filter(
+            ProgramCoordinatorAssignment.user_id == user.id,
+            ProgramCoordinatorAssignment.program_id == program_id,
+        ).first():
+            return True
+    return False
 
 
 def assert_course_access(db: Session, course: Course, user: User) -> None:
@@ -19,13 +49,15 @@ def assert_course_access(db: Session, course: Course, user: User) -> None:
     program/course coordinator authority via the additive is_program_coordinator/
     is_course_coordinator flags (see database/models.py; both mechanisms exist in
     this codebase, see auth/routes.py _is_program_coordinator/_is_course_coordinator)."""
+    if user.role.lower() == "admin":
+        return
+    if course.teacher_id == user.id:
+        return
     if (
         user.role.lower() in OVERSIGHT_ROLES
         or user.is_program_coordinator
         or user.is_course_coordinator
-    ):
-        return
-    if course.teacher_id == user.id:
+    ) and coordinator_covers_course(db, course, user):
         return
     if user.role.lower() == "student":
         enrolled = (

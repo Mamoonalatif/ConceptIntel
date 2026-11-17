@@ -183,9 +183,13 @@ This course's CLOs:
 
 For EACH concept given, list the ids of every CLO it is genuinely, substantively
 evidence for - a student who has mastered this concept has made real progress on
-that CLO. Most concepts map to one CLO; some map to none (e.g. a concept that is
-a stepping stone rather than something a CLO is stated about directly) - use an
-empty list rather than forcing a weak match. Use the exact CLO ids given.
+that CLO. Course outcomes are usually broad, so a foundational or stepping-stone
+concept still counts as evidence for the broad CLO it builds toward (e.g. a concept
+about how computers store data supports a CLO about understanding programming
+fundamentals). Give every concept its single closest CLO, and add a second or third
+only when each is genuinely supported. Use an empty list only when a concept clearly
+has nothing to do with any CLO (e.g. administrative or non-academic text). Use the
+exact CLO ids given.
 
 Respond ONLY with valid JSON in this exact format:
 {{"mappings": [{{"node_id": "17_derivative", "clo_ids": [3]}}]}}"""

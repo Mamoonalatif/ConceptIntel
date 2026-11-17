@@ -164,6 +164,14 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Your account is not active. Please contact support."
         )
+    # Unverified accounts cannot use the API at all (login already refuses them; this
+    # also covers any token that predates verification). The frontend sends the
+    # user to /verify-email when it sees this message.
+    if not user.is_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email address before signing in. Check your inbox for the verification link, or request a new one.",
+        )
     return user
 
 def get_current_teacher(current_user: User = Depends(get_current_user)) -> User:
@@ -319,10 +327,37 @@ def register(user_in: UserCreate, request: Request, db: Session = Depends(get_db
     # Check if user already exists
     existing_user = db.query(User).filter(User.email == user_in.email).first()
     if existing_user:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Email already registered"
-        )
+        # An earlier signup that never verified its email (typo, someone else's
+        # address, abandoned) must not lock the address out forever. Since the
+        # verification email goes to the mailbox owner, let a new signup take over
+        # the unverified student row: refresh name/password and re-send the email.
+        # Verified, inactive or non-student accounts are still rejected.
+        if (
+            existing_user.is_verified
+            or not existing_user.is_active
+            or existing_user.role.lower() != "student"
+            or user_in.role.lower() != "student"
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Email already registered"
+            )
+        try:
+            if existing_user.supabase_uid:
+                update_supabase_user_password(existing_user.supabase_uid, user_in.password)
+            else:
+                existing_user.hashed_password = hash_password(user_in.password)
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Could not create account (auth service error): {str(e)}"
+            )
+        existing_user.full_name = user_in.full_name
+        existing_user.token_version = (existing_user.token_version or 0) + 1
+        db.commit()
+        db.refresh(existing_user)
+        _send_verification_email(db, existing_user)
+        return existing_user
 
     # Public self-registration is student-only. Teacher accounts are provisioned by an
     # admin (POST /auth/admin/teachers) or via an approved teacher request; admin accounts
@@ -640,6 +675,23 @@ def google_login(payload: GoogleAuthRequest, db: Session = Depends(get_db)):
         # Google's ID token just proved this caller owns the mailbox, which also
         # satisfies email verification for an account that registered locally and
         # never clicked its confirmation link.
+        if not user.is_verified and user.role.lower() == "student":
+            # The password on an UNVERIFIED account was set by whoever typed it at
+            # signup, who may not own this mailbox. Now that Google proved the real
+            # owner, discard that password (random replacement) and revoke any
+            # session made with it; the owner can use Google or "forgot password".
+            random_password = secrets.token_urlsafe(32)
+            try:
+                if user.supabase_uid:
+                    update_supabase_user_password(user.supabase_uid, random_password)
+                else:
+                    user.hashed_password = hash_password(random_password)
+            except Exception as e:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=f"Could not secure the account (auth service error): {str(e)}"
+                )
+            user.token_version = (user.token_version or 0) + 1
         user.google_id = google_sub
         user.is_verified = True
         db.commit()
@@ -1688,15 +1740,16 @@ def get_admin_logs(
             })
 
     if not event_type or event_type == "enrollment":
+        # One joined query instead of a student and a course lookup per enrollment.
         recent_enrollments = (
-            db.query(Enrollment)
+            db.query(Enrollment, User, _Course)
+            .join(User, User.id == Enrollment.student_id)
+            .join(_Course, _Course.id == Enrollment.course_id)
             .order_by(Enrollment.enrolled_at.desc())
             .limit(40)
             .all()
         )
-        for e in recent_enrollments:
-            student = db.query(User).filter(User.id == e.student_id).first()
-            course = db.query(_Course).filter(_Course.id == e.course_id).first()
+        for e, student, course in recent_enrollments:
             if student and course:
                 events.append({
                     "event_type": "enrollment",
@@ -1732,8 +1785,12 @@ def get_admin_logs(
 
     if not event_type or event_type == "course":
         recent_courses = db.query(_Course).order_by(_Course.id.desc()).limit(30).all()
+        # One query for all the teachers instead of one per course.
+        teachers_by_id = {
+            t.id: t for t in db.query(User).filter(User.id.in_({c.teacher_id for c in recent_courses})).all()
+        } if recent_courses else {}
         for c in recent_courses:
-            teacher = db.query(User).filter(User.id == c.teacher_id).first()
+            teacher = teachers_by_id.get(c.teacher_id)
             events.append({
                 "event_type": "course",
                 "description": f"Course \u201c{c.name}\u201d created" + (f" by {teacher.full_name}" if teacher else ""),

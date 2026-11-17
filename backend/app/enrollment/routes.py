@@ -141,21 +141,25 @@ def get_enrolled_students(
             detail="Course not found or you are not the instructor."
         )
         
-    enrollments = db.query(Enrollment).filter(Enrollment.course_id == course_id).all()
-    students_list = []
-    for enr in enrollments:
-        student = db.query(User).filter(User.id == enr.student_id).first()
-        if student:
-            students_list.append({
-                "enrollment_id": enr.id,
-                "student_id": student.id,
-                "full_name": student.full_name,
-                "email": student.email,
-                "status": enr.status,
-                "enrolled_at": enr.enrolled_at,
-                "progress": enr.progress
-            })
-    return students_list
+    # One joined query instead of one User lookup per enrollment.
+    rows = (
+        db.query(Enrollment, User)
+        .join(User, User.id == Enrollment.student_id)
+        .filter(Enrollment.course_id == course_id)
+        .all()
+    )
+    return [
+        {
+            "enrollment_id": enr.id,
+            "student_id": student.id,
+            "full_name": student.full_name,
+            "email": student.email,
+            "status": enr.status,
+            "enrolled_at": enr.enrolled_at,
+            "progress": enr.progress
+        }
+        for enr, student in rows
+    ]
 
 
 # DELETE /enrollment/{id} - the student (or course teacher) drops an enrollment; soft delete via status.

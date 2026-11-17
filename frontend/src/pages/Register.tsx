@@ -114,11 +114,9 @@ const Register: React.FC = () => {
     try {
       await register({ email, password, full_name: fullName.trim(), role: 'student' });
       // The account is created but unverified (see backend/app/auth/routes.py
-      // register()) - login will 403 until the emailed link is clicked. The
-      // ?verify=1 flag tells Login.tsx to show that explanation instead of
-      // silently landing back on a blank sign-in form.
-      const base = redirect ? `/login?redirect=${encodeURIComponent(redirect)}` : '/login';
-      navigate(`${base}${base.includes('?') ? '&' : '?'}verify=1`);
+      // register()) - login will 403 until the emailed link/code is used, so send
+      // them straight to the verification page.
+      navigate(`/verify-email?email=${encodeURIComponent(email)}`);
     } catch (err: any) {
       setError(apiErrorMessage(err, 'Registration failed. Check inputs.'));
       setLoading(false);

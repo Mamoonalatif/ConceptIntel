@@ -54,7 +54,14 @@ def is_captioning_configured() -> bool:
     `bool(key)`: a placeholder value would let the ingestion pipeline enter the
     captioning branch and burn one failed API call per extracted image."""
     key = settings.OPENROUTER_API_KEY
-    return bool(key) and not key.startswith("your_")
+    if not key or key.startswith("your_"):
+        return False
+    # With GEMINI_DIRECT the client talks to Google, which rejects an OpenRouter-style
+    # model id such as "openai/gpt-4o-mini" (404 "model not found") - skip captioning
+    # instead of failing once per image. Set VISION_MODEL to a Gemini id to re-enable it.
+    if settings.GEMINI_DIRECT and "/" in settings.VISION_MODEL:
+        return False
+    return True
 
 
 def _detect_image_mime(image_bytes: bytes) -> str:

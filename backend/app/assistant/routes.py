@@ -59,14 +59,17 @@ def send_message(
         db.commit()
         db.refresh(user_message)
 
-        reply_content = generate_assistant_reply(db, current_user, history, payload.content)
+        sources: list = []
+        reply_content = generate_assistant_reply(db, current_user, history, payload.content, sources_out=sources)
 
         assistant_message = ChatMessage(user_id=current_user.id, role="assistant", content=reply_content)
         db.add(assistant_message)
         db.commit()
         db.refresh(assistant_message)
 
-        return assistant_message
+        response = ChatMessageResponse.model_validate(assistant_message)
+        response.sources = sources
+        return response
     except Exception as e:
         logger.error(f"send_message failed unexpectedly: {str(e)}")
         db.rollback()

@@ -251,7 +251,8 @@ def auto_extract_clos_for_course(db: Session, course_id: int, created_by_id: int
     endpoint, so a course with no outline text yet, or a transient AI failure, must
     return quietly rather than raise and break an unrelated upload.
 
-    Returns {"created": [CLO,...], "skipped_existing": int, "plo_links_created": int}.
+    Returns {"created": [CLO,...], "skipped_existing": int, "plo_links_created": int}, plus an
+    "error" message when extraction could not run (callers use it to tell the teacher).
     """
     from app.content_processing.pipeline_service import get_course_outline_text
     from app.database.models import CLO, PLO, CLOPLOMap, Course
@@ -281,7 +282,7 @@ def auto_extract_clos_for_course(db: Session, course_id: int, created_by_id: int
         extracted = ai_service.extract_clos_from_outline(outline_text, existing_for_prompt)
     except RuntimeError as e:
         logger.warning("CLO auto-extraction skipped for course %s: %s", course_id, e)
-        return empty
+        return {**empty, "error": str(e)}
 
     created: List = []
     skipped = 0
@@ -319,7 +320,7 @@ def auto_extract_clos_for_course(db: Session, course_id: int, created_by_id: int
         # aborted-transaction state for the caller's next query to trip over.
         logger.warning("Failed to save auto-extracted CLOs for course %s (rolled back): %s", course_id, e)
         db.rollback()
-        return empty
+        return {**empty, "error": "Could not save the extracted CLOs."}
     for clo in created:
         db.refresh(clo)
         try:

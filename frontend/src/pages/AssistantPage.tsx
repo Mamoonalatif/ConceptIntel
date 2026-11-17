@@ -174,6 +174,19 @@ const AssistantPage: React.FC = () => {
                 }`}
                 >
                   <p className="text-sm whitespace-pre-wrap break-words">{m.content}</p>
+                  {m.role === 'assistant' && m.sources && m.sources.length > 0 && (
+                    <div className="mt-2 pt-2 border-t border-border">
+                      <p className="text-[11px] font-semibold text-text-muted mb-1">Sources from your course material</p>
+                      <ul className="space-y-0.5">
+                        {m.sources.map((src) => (
+                          <li key={src.citation} className="text-[11px] text-text-secondary flex justify-between gap-3">
+                            <span className="break-words">{src.citation}</span>
+                            <span className="text-text-muted shrink-0" title="Similarity to your question">{Math.round(src.score * 100)}% match</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   <p className={`text-[11px] mt-1 ${m.role === 'user' ? 'text-white/70' : 'text-text-muted'}`}>
                     {timeAgo(m.created_at)}
                   </p>

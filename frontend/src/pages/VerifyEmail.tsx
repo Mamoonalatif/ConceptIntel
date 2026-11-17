@@ -17,9 +17,23 @@ const VerifyEmail: React.FC = () => {
   const token = searchParams.get('token') || '';
   const [status, setStatus] = useState<'loading' | 'success' | 'error' | 'code'>(token ? 'loading' : 'code');
   const [error, setError] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(searchParams.get('email') || '');
   const [code, setCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [resendState, setResendState] = useState<'idle' | 'sending' | 'sent'>('idle');
+
+  // Re-sends the verification email/code to the address typed above.
+  const resend = async () => {
+    if (!email.trim()) { setError('Enter your email address first.'); return; }
+    setResendState('sending');
+    setError('');
+    try {
+      await authService.resendVerification(email.trim());
+      setResendState('sent');
+    } catch {
+      setResendState('idle');
+    }
+  };
 
   // Manual fallback: verifies the account with email + 6-digit code instead of the link.
   const submitCode = async (e: React.FormEvent) => {
@@ -85,7 +99,9 @@ const VerifyEmail: React.FC = () => {
                 <form onSubmit={submitCode} className="text-left">
                   <h1 className="text-xl font-extrabold text-text-primary leading-none text-center">Enter your verification code</h1>
                   <p className="text-text-secondary text-sm mt-3 text-center">
-                    Type the 6-digit code from your verification email.
+                    {searchParams.get('email')
+                      ? <>We've emailed a verification link and a 6-digit code to <strong>{searchParams.get('email')}</strong>. Click the link, or type the code below.</>
+                      : 'Type the 6-digit code from your verification email.'}
                   </p>
                   <input
                     type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
@@ -100,7 +116,10 @@ const VerifyEmail: React.FC = () => {
                   <button type="submit" disabled={submitting || code.length !== 6} className="btn-primary w-full justify-center mt-5 inline-flex">
                     {submitting ? 'Verifying...' : 'Verify'}
                   </button>
-                  <Link to="/login" className="block text-center text-sm text-text-secondary mt-4">Back to Sign In</Link>
+                  <button type="button" onClick={resend} disabled={resendState === 'sending'} className="block w-full text-center text-sm font-semibold text-primary mt-4">
+                    {resendState === 'sent' ? 'Sent - check your inbox' : resendState === 'sending' ? 'Sending...' : 'Resend verification email'}
+                  </button>
+                  <Link to="/login" className="block text-center text-sm text-text-secondary mt-3">Back to Sign In</Link>
                 </form>
               )}
 

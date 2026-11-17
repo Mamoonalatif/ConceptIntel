@@ -2,7 +2,7 @@
 # admin overrides, enrollment-code lookup/regeneration and course-coordinator assignment.
 import secrets
 import string
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 from typing import List
 from pydantic import BaseModel
@@ -18,7 +18,8 @@ from app.auth.routes import (
     get_current_program_coordinator, get_current_course_manager,
     ProgramScope, resolve_program_ids, resolve_catalog_ids,
 )
-from app.courses.access import assert_course_access
+from app.courses.access import assert_course_access, coordinator_covers_course
+from app.courses.outline_template import build_hec_outline_template
 from app.courses.services import delete_course_cascade
 from app.core.rate_limit import enforce_rate_limit
 
@@ -218,8 +219,22 @@ def get_teacher_courses(
 # GET /courses/all - every course (any logged-in user).
 @router.get("/all", response_model=List[CourseResponse])
 def get_all_courses(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    """Retrieve all courses (accessible by any logged in user)."""
-    return db.query(Course).all()
+    """Retrieve all courses (accessible by any logged in user). A dedicated Course/
+    Program Coordinator account only gets the courses it is assigned to, so its
+    dashboard doesn't list (or offer graph actions on) everyone else's courses."""
+    courses = db.query(Course).all()
+    is_coordinator = (
+        current_user.role.lower() in ("course_coordinator", "program_coordinator")
+        or current_user.is_course_coordinator
+        or current_user.is_program_coordinator
+    )
+    if is_coordinator and current_user.role.lower() != "admin":
+        # A coordinator who also teaches keeps their own sections alongside the assigned ones.
+        return [
+            c for c in courses
+            if c.teacher_id == current_user.id or coordinator_covers_course(db, c, current_user)
+        ]
+    return courses
 
 
 # GET /courses/lookup/{code} - public, rate-limited preview of a course by enrollment code.
@@ -257,6 +272,43 @@ def get_course_details(
         )
     assert_course_access(db, course, current_user)
     return course
+
+
+# GET /courses/{id}/outline-template - a Word course-outline template in the HEC / NCEAC
+# layout (CLOs with Bloom's level + PLO, weekly plan, assessment scheme), pre-filled with
+# what is known about this course. Teachers and oversight roles only - not students.
+@router.get("/{id}/outline-template")
+def download_outline_template(
+    id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    course = db.query(Course).filter(Course.id == id).first()
+    if not course:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+    if current_user.role.lower() == "student":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Outline templates are for teaching staff.")
+    assert_course_access(db, course, current_user)
+
+    catalog = course.catalog_entry
+    prerequisite = None
+    if catalog and catalog.prerequisite:
+        prerequisite = f"{catalog.prerequisite.code} - {catalog.prerequisite.name}"
+    teacher = db.query(User).filter(User.id == course.teacher_id).first()
+    docx_bytes = build_hec_outline_template(
+        course_name=course.name,
+        course_code=course.code,
+        semester=course.semester,
+        instructor=teacher.full_name if teacher else None,
+        program_name=catalog.program.name if catalog and catalog.program else None,
+        prerequisite=prerequisite,
+    )
+    safe_code = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in (course.code or "Course"))
+    return Response(
+        content=docx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{safe_code}_Course_Outline_Template.docx"'},
+    )
 
 
 # PUT /courses/{id} - the owning teacher edits their course; changing the catalog re-derives name/code/prerequisite.

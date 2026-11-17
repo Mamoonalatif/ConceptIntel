@@ -120,7 +120,7 @@ def _accessible_course_ids(db: Session, user: User) -> List[int]:
     return list(ids)
 
 
-def _grounded_content(db: Session, user: User, new_user_content: str) -> str:
+def _grounded_content(db: Session, user: User, new_user_content: str, sources_out: Optional[list] = None) -> str:
     """Appends relevant excerpts from this user's own course material to their
     message, for the model to see - the stored ChatMessage keeps the original text
     (see assistant/routes.py), only the copy sent to the provider carries this.
@@ -251,7 +251,10 @@ def _dispatch(provider: str, history: List[ChatMessage], new_user_content: str) 
 
 
 @trace_ai_call("assistant-reply")
-def generate_assistant_reply(db: Session, user: User, history: List[ChatMessage], new_user_content: str) -> str:
+def generate_assistant_reply(
+    db: Session, user: User, history: List[ChatMessage], new_user_content: str,
+    sources_out: Optional[list] = None,
+) -> str:
     """Calls an AI provider with recent conversation history plus the new user
     message and returns its prose reply.
 
@@ -269,7 +272,7 @@ def generate_assistant_reply(db: Session, user: User, history: List[ChatMessage]
     could answer.
     """
     provider = _provider()
-    effective_content = _grounded_content(db, user, new_user_content)
+    effective_content = _grounded_content(db, user, new_user_content, sources_out)
 
     # Ordered attempt list, deduplicated: when OpenRouter IS the configured provider
     # there is nothing to fall back to, and retrying it would just be the retry
