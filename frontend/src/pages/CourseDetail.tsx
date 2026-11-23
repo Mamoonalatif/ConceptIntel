@@ -25,6 +25,7 @@ import { COURSE_THEME_PALETTE, getCourseBannerClass } from '../lib/courseTheme';
 import { getPrimaryNavItems } from '../lib/roleNav';
 import { AppShell, type NavItem } from '../components/AppShell';
 import { apiErrorMessage } from '../lib/apiError';
+import { downloadAuthenticated } from '../lib/download';
 import {
   BookOpen, Upload, FileText, Trash2, RefreshCw,
   Users, CheckCircle2, AlertTriangle, Play, Network, Copy, Download,
@@ -861,15 +862,20 @@ const CourseDetail: React.FC = () => {
                             )}
                           </td>
                           <td className="py-3.5 px-3 text-right space-x-1">
-                            <a
-                              href={`${API_URL}/files/${file.id}`}
-                              target="_blank"
-                              rel="noreferrer"
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await downloadAuthenticated(`${API_URL}/files/${file.id}`, file.filename);
+                                } catch (err) {
+                                  setError(apiErrorMessage(err, 'Could not download this file.'));
+                                }
+                              }}
                               className="inline-flex p-1.5 bg-background hover:bg-primary-muted border border-border text-text-muted hover:text-primary rounded-lg transition-all"
                               title="Download"
                             >
                               <Download className="w-3.5 h-3.5" />
-                            </a>
+                            </button>
                             {isTeacher && (
                               <>
                                 <button
