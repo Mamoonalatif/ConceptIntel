@@ -655,9 +655,8 @@ export const QuizPlayer: React.FC<{
  * tasks, submission guidelines and the detailed rubric grid (criteria x performance
  * levels) - the same content as the Word document the teacher downloads here and that
  * students later receive. The teacher can refine it with AI and download the .docx.
- * Posting it to students is done from the course's Assignments tab ("Create"
- * lists the generated drafts), so this view only links there; once it has been
- * posted it links straight to the live assignment instead.
+ * The teacher can post it to students right here (due date + "Post to class"), or
+ * open Classwork to set more options; once posted it links to the live assignment.
  */
 const AssignmentDraftView: React.FC<{
   item: GeneratedContentItem; courseId: number; isTeacher: boolean;
@@ -668,11 +667,16 @@ const AssignmentDraftView: React.FC<{
   const draft = item.payload as AssignmentDraft;
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
+  const [postedId, setPostedId] = useState<number | null>(null);
   // Driven by item.assignment_id (the real Assignment created from this draft, if any).
-  const postedAssignmentId = item.assignment_id ?? null;
+  const postedAssignmentId = postedId ?? item.assignment_id ?? null;
   const [refineOpen, setRefineOpen] = useState(false);
   const [refineInstruction, setRefineInstruction] = useState('');
   const [refining, setRefining] = useState(false);
+  // Inline "Post to class" shortcut so a teacher need not leave Content Studio.
+  const [postOpen, setPostOpen] = useState(false);
+  const [postDue, setPostDue] = useState('');
+  const [posting, setPosting] = useState(false);
 
   // Sum of rubric criteria points, shown in the rubric heading.
   const totalPoints = (draft.criteria || []).reduce((sum, c) => sum + (c.max_points || 0), 0);
@@ -696,6 +700,23 @@ const AssignmentDraftView: React.FC<{
       setError(apiErrorMessage(err, 'Could not refine this draft.'));
     } finally {
       setRefining(false);
+    }
+  };
+
+  // Creates the real assignment + rubric from this draft and posts it to the class.
+  const handlePostNow = async () => {
+    setPosting(true);
+    setError('');
+    try {
+      const created = await contentGenerationService.createAssignmentFromContent(courseId, item.id, {
+        due_date: postDue ? new Date(postDue).toISOString() : undefined,
+      });
+      setPostedId(created.assignment_id);
+      setPostOpen(false);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not post this assignment.'));
+    } finally {
+      setPosting(false);
     }
   };
 
@@ -862,16 +883,30 @@ const AssignmentDraftView: React.FC<{
               {downloading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
               Download Word (.docx)
             </button>
-            <button onClick={() => navigate(`/course/${courseId}?tab=classwork`)} className="btn-primary text-sm">
+            {postedAssignmentId === null && (
+              <button onClick={() => setPostOpen((v) => !v)} className="btn-primary text-sm">
+                <ClipboardCheck className="w-4 h-4" /> Post to class
+              </button>
+            )}
+            <button onClick={() => navigate(`/course/${courseId}?tab=classwork`)} className={`${postedAssignmentId === null ? 'btn-secondary' : 'btn-primary'} text-sm`}>
               {postedAssignmentId === null ? <ClipboardCheck className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
-              {postedAssignmentId === null ? 'Go to Assignments' : 'View in Classwork'}
+              {postedAssignmentId === null ? 'Open Classwork' : 'View in Classwork'}
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
-          {postedAssignmentId === null && (
-            <p className="text-xs text-text-muted">
-              To publish this to students: open the course, go to <strong>Assignments → Create</strong> and select this assignment.
-            </p>
+          {postOpen && postedAssignmentId === null && (
+            <div className="space-y-2 bg-background border border-border rounded-lg p-3">
+              <label className="block text-xs font-semibold text-text-secondary">Due date (optional)</label>
+              <input type="datetime-local" className="input-light text-sm" value={postDue} onChange={(e) => setPostDue(e.target.value)} />
+              <p className="text-xs text-text-muted">Students are notified and can submit a file or type their answer. The rubric above is published for grading.</p>
+              <button onClick={handlePostNow} disabled={posting} className="btn-primary text-xs disabled:opacity-60">
+                {posting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <ClipboardCheck className="w-3.5 h-3.5" />}
+                {posting ? 'Posting…' : 'Post to class'}
+              </button>
+            </div>
+          )}
+          {postedAssignmentId !== null && postedId !== null && (
+            <p className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold">Posted to your class. Students can now see it in Classwork.</p>
           )}
         </div>
       )}

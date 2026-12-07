@@ -19,6 +19,8 @@ class RevisionPlanItem(BaseModel):
     dependents_count: int
     reason: str
     recommended_materials: list[RecommendedMaterial]
+    # Uploaded lecture files/chapters that cover this concept ("Review in lecture: ...").
+    sources: list[dict] = []
 
 
 class RevisionPlanOut(BaseModel):

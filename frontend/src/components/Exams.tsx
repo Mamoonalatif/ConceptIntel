@@ -9,6 +9,8 @@ import {
 import { examService } from '../services/api';
 import type { ExamItem, ExamAttempt, ExamResult, ExamAttemptSummary, ServedQuestion } from '../services/api';
 import { QuestionBank } from './QuestionBank';
+import { LectureSources } from './LectureSources';
+import { parseUtc } from '../lib/time';
 import { EmptyStateIllustration } from './illustrations';
 import { apiErrorMessage } from '../lib/apiError';
 
@@ -182,6 +184,13 @@ export const Exams: React.FC<ExamsProps> = ({ courseId, canAuthor }) => {
                         </span>
                       )}
                       <span className="text-[11px] text-text-muted">pass {e.pass_mark}%</span>
+                      {(e.opens_at || e.closes_at) && (
+                        <span className="text-[11px] text-text-muted">
+                          {e.opens_at && `opens ${parseUtc(e.opens_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`}
+                          {e.opens_at && e.closes_at && ' · '}
+                          {e.closes_at && `closes ${parseUtc(e.closes_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`}
+                        </span>
+                      )}
                       <span className="text-[11px] text-text-muted">
                         {e.max_attempts === 0 ? 'unlimited attempts' : `${e.max_attempts} attempt${e.max_attempts === 1 ? '' : 's'}`}
                       </span>
@@ -285,6 +294,15 @@ const ExamBuilder: React.FC<{ courseId: number; exam: ExamItem | null; onDone: (
   const [maxAttempts, setMaxAttempts] = useState(exam?.max_attempts ?? 1);
   const [passMark, setPassMark] = useState(exam?.pass_mark ?? 50);
   const [showAnswers, setShowAnswers] = useState(exam?.show_answers_after ?? true);
+  // Availability window: datetime-local values are local time, the API stores UTC.
+  const toLocalInput = (iso?: string | null) => {
+    if (!iso) return '';
+    const d = parseUtc(iso);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+  const [opensAt, setOpensAt] = useState(toLocalInput(exam?.opens_at));
+  const [closesAt, setClosesAt] = useState(toLocalInput(exam?.closes_at));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -308,6 +326,8 @@ const ExamBuilder: React.FC<{ courseId: number; exam: ExamItem | null; onDone: (
       max_attempts: maxAttempts,
       pass_mark: passMark,
       show_answers_after: showAnswers,
+      opens_at: opensAt ? new Date(opensAt).toISOString() : null,
+      closes_at: closesAt ? new Date(closesAt).toISOString() : null,
     };
     try {
       const saved = exam
@@ -366,6 +386,17 @@ const ExamBuilder: React.FC<{ courseId: number; exam: ExamItem | null; onDone: (
             <label className="block text-xs font-semibold text-text-secondary mb-1.5">Pass mark (%)</label>
             <input type="number" min={0} max={100} className="input-light w-full text-sm" value={passMark}
               onChange={(e) => setPassMark(Math.min(100, Math.max(0, parseInt(e.target.value) || 0)))} />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-text-secondary mb-1.5">Opens</label>
+            <input type="datetime-local" className="input-light w-full text-sm" value={opensAt}
+              onChange={(e) => setOpensAt(e.target.value)} />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-text-secondary mb-1.5">Closes</label>
+            <input type="datetime-local" className="input-light w-full text-sm" value={closesAt}
+              onChange={(e) => setClosesAt(e.target.value)} />
+            <p className="text-[11px] text-text-muted mt-1">Shown on calendars; published exams remind students.</p>
           </div>
           <div className="space-y-2 pt-6">
             <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer">
@@ -498,6 +529,21 @@ const ExamPlayer: React.FC<{
           {result.late && <p className="text-[12px] text-amber-600 dark:text-amber-400 mt-2">Submitted after the time limit.</p>}
           <button onClick={onDone} className="btn-primary text-xs px-3.5 py-1.5 mt-5">Back to exams</button>
         </div>
+
+        {(result.concept_feedback ?? []).some((c) => c.weak) && (
+          <div className="rounded-xl p-3 border bg-rose-50 border-rose-200 dark:bg-rose-500/10 dark:border-rose-500/20 space-y-2">
+            <p className="text-[11px] font-bold text-rose-700 dark:text-rose-400 uppercase tracking-wider">Concepts to work on</p>
+            {(result.concept_feedback ?? []).filter((c) => c.weak).map((c) => (
+              <div key={c.concept_node_id} className="text-[12px] text-text-secondary">
+                <div className="flex justify-between gap-2">
+                  <span className="font-semibold text-text-primary">{c.concept_name}</span>
+                  <span className="font-bold text-rose-600">{c.score}/100</span>
+                </div>
+                <LectureSources sources={c.sources} />
+              </div>
+            ))}
+          </div>
+        )}
 
         {result.per_question.map((pq) => (
           <div key={pq.id} className={`rounded-xl p-3 border ${

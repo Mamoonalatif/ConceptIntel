@@ -93,6 +93,18 @@ def _get_local_model():
     from fastembed import TextEmbedding
 
     logger.info("Loading local embedding model %s", settings.EMBEDDING_LOCAL_MODEL)
+    # A copy under backend/.models/<name> (downloaded without symlinks) is preferred:
+    # fastembed's own cache download needs symlink rights that a normal Windows
+    # account lacks (WinError 1314) and lives in Temp, which Windows clears.
+    import os
+    local_dir = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        ".models", os.environ.get("EMBEDDING_LOCAL_MODEL_DIR", "bge-base-en-v1.5-onnx-q"),
+    )
+    if os.path.isfile(os.path.join(local_dir, "model_optimized.onnx")):
+        return TextEmbedding(
+            model_name=settings.EMBEDDING_LOCAL_MODEL, specific_model_path=local_dir
+        )
     return TextEmbedding(model_name=settings.EMBEDDING_LOCAL_MODEL)
 
 

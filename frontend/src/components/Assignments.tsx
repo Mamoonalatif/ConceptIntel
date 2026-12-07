@@ -4,13 +4,14 @@ import React, { useEffect, useState } from 'react';
 import {
   ClipboardList, Send, Pencil, Trash2, X, Check, RefreshCw, Paperclip,
   Upload, Download, ChevronDown, ChevronUp, Clock, CheckCircle2, Sparkles, MessageSquare,
-  ListChecks, Plus, Target, ShieldAlert, FileText, Lightbulb,
+  ListChecks, Plus, Target, ShieldAlert, FileText, Lightbulb, Type, CalendarClock, Users, Link2,
 } from 'lucide-react';
-import { assignmentService, outcomesService, contentGenerationService } from '../services/api';
+import { assignmentService, outcomesService, contentGenerationService, graphService } from '../services/api';
 import type {
   AssignmentItem, SubmissionItem, Rubric, RubricCriterion, CLO, GeneratedContentItem, MisconceptionGroup,
-  SimilarityReport, Misconception,
+  SimilarityReport, Misconception, SubmissionSummary, RosterEntry, RosterStatus,
 } from '../services/api';
+import { useNavigate } from 'react-router-dom';
 import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import { parseUtc } from '../lib/time';
 import { EmptyStateIllustration } from './illustrations';
@@ -27,6 +28,7 @@ function toDatetimeLocalValue(iso: string): string {
 }
 import { downloadAuthenticated } from '../lib/download';
 import { apiErrorMessage } from '../lib/apiError';
+import { LectureSources } from './LectureSources';
 
 interface AssignmentsProps {
   courseId: number;
@@ -49,6 +51,27 @@ function dueBadge(dueDate: string | null, submitted: boolean) {
   if (hoursLeft < 0) return { label: `Overdue — was due ${label}`, className: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/10 dark:text-rose-400 dark:border-rose-500/20' };
   if (hoursLeft < 48) return { label: `Due soon — ${label}`, className: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20' };
   return { label: `Due ${label}`, className: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/10 dark:text-blue-400 dark:border-blue-500/20' };
+}
+
+// Colour + label for a student's standing on an assignment (Google-Classroom-style status chip).
+const STATUS_STYLES: Record<RosterStatus, string> = {
+  Assigned: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/10 dark:text-blue-400 dark:border-blue-500/20',
+  Missing: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/10 dark:text-rose-400 dark:border-rose-500/20',
+  Submitted: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20',
+  Late: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20',
+  Graded: 'bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-500/10 dark:text-violet-400 dark:border-violet-500/20',
+};
+
+const StatusChip: React.FC<{ status: RosterStatus }> = ({ status }) => (
+  <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${STATUS_STYLES[status]}`}>{status}</span>
+);
+
+// The student's own status from their submission and the due date.
+function studentStatus(item: AssignmentItem): RosterStatus {
+  const sub = item.my_submission;
+  if (!sub) return item.due_date && parseUtc(item.due_date).getTime() < Date.now() ? 'Missing' : 'Assigned';
+  if (sub.grade_status === 'Approved') return 'Graded';
+  return sub.is_late ? 'Late' : 'Submitted';
 }
 
 // Main component: holds all UI state (composer, edit form, submissions, grading, rubric draft) and renders the list for both teacher and student roles.
@@ -94,6 +117,88 @@ const MisconceptionList: React.FC<{ items?: Misconception[] | null; audience: 't
   );
 };
 
+// The student's graded-feedback panel: overall comment, per-criterion bars, then the concepts to
+// work on (weak ones highlighted, each with the approved material to revise and a game shortcut).
+const StudentFeedbackPanel: React.FC<{ sub: SubmissionSummary; courseId: number }> = ({ sub, courseId }) => {
+  const navigate = useNavigate();
+  const criteria = sub.rubric_scores ?? [];
+  const concepts = sub.concept_feedback ?? [];
+  const weak = concepts.filter((c) => c.weak);
+  // The overall comment is stored with the criterion/concept breakdown appended as bullet
+  // lines; the panel renders those structurally below, so only the opening paragraph is kept.
+  const summary = criteria.length || concepts.length
+    ? (sub.feedback ?? '').split(/\n\s*\n|\n\s*-\s/)[0].trim()
+    : (sub.feedback ?? '');
+  const hint = (s: number) => (s >= 65 ? 'bg-emerald-500' : s >= 40 ? 'bg-amber-500' : 'bg-rose-500');
+  return (
+    <div className="mt-1.5 space-y-2">
+      <div className="bg-background border border-border rounded-lg p-3 text-xs text-text-secondary whitespace-pre-wrap">
+        {summary}
+      </div>
+
+      {weak.length > 0 && (
+        <div className="bg-rose-50 border border-rose-200 dark:bg-rose-500/10 dark:border-rose-500/20 rounded-lg p-2.5 space-y-2">
+          <p className="flex items-center gap-1 text-[11px] font-bold text-rose-700 dark:text-rose-400 uppercase tracking-wider">
+            <Target className="w-3.5 h-3.5" /> Concepts to work on
+          </p>
+          {weak.map((c) => (
+            <div key={c.concept_node_id} className="text-[12px] text-text-secondary">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-text-primary">{c.concept_name}</span>
+                <span className="font-bold text-rose-600">{c.score}/100</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5 mt-1">
+                {c.materials.length === 0 && <span className="text-text-muted">No approved study material for this yet - ask your teacher.</span>}
+                {c.materials.map((m) => (
+                  <button
+                    key={m.content_id}
+                    onClick={() => navigate(`/content/${courseId}/${m.content_id}`)}
+                    className="px-2 py-0.5 rounded-md bg-white/60 dark:bg-white/5 border border-border text-[11px] font-semibold text-primary hover:underline"
+                  >
+                    {m.title}
+                  </button>
+                ))}
+                <LectureSources sources={c.sources} />
+                <button
+                  onClick={() => navigate(`/content-studio?course=${courseId}&tab=games`)}
+                  className="px-2 py-0.5 rounded-md border border-border text-[11px] font-semibold text-secondary hover:underline"
+                >
+                  Make a game
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {criteria.length > 0 && (
+        <div className="bg-background border border-border rounded-lg p-2.5 space-y-1.5">
+          <p className="text-[11px] font-bold text-text-muted uppercase tracking-wider">Rubric breakdown</p>
+          {criteria.map((c) => {
+            const pct = c.max_points ? Math.round((c.points_earned / c.max_points) * 100) : 0;
+            return (
+              <div key={c.criterion_id} className="text-[12px]">
+                <div className="flex justify-between gap-2">
+                  <span className="text-text-primary">{c.title}</span>
+                  <span className="font-semibold text-text-secondary">{c.points_earned}/{c.max_points}</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-border overflow-hidden"><div className={`h-full ${hint(pct)}`} style={{ width: `${pct}%` }} /></div>
+                {c.feedback && <p className="text-text-muted mt-0.5">{c.feedback}</p>}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {concepts.some((c) => !c.weak) && (
+        <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+          Solid on: {concepts.filter((c) => !c.weak).map((c) => `${c.concept_name} (${c.score})`).join(', ')}
+        </p>
+      )}
+    </div>
+  );
+};
+
 export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, catalogId }) => {
   // --- Assignment list and composer (new-assignment form) state ---
   const [items, setItems] = useState<AssignmentItem[]>([]);
@@ -110,6 +215,12 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
   const [drafts, setDrafts] = useState<GeneratedContentItem[]>([]);
   const [draftsLoading, setDraftsLoading] = useState(false);
   const [selectedDraftId, setSelectedDraftId] = useState<number | null>(null);
+  // Composer mode: write a fresh assignment, or post one generated in Content Studio.
+  const [composerMode, setComposerMode] = useState<'new' | 'draft'>('new');
+  const [newFile, setNewFile] = useState<File | null>(null);
+  const [newConceptId, setNewConceptId] = useState('');
+  const [newRubricAfter, setNewRubricAfter] = useState(true);
+  const [concepts, setConcepts] = useState<{ id: string; name: string }[]>([]);
   // Teacher-only review tools: class-wide misconceptions per assignment and the similarity re-check flag.
   const [classMisconceptions, setClassMisconceptions] = useState<Record<number, MisconceptionGroup[]>>({});
   const [checkingSimilarityId, setCheckingSimilarityId] = useState<number | null>(null);
@@ -120,7 +231,21 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
   const [editDescription, setEditDescription] = useState('');
   const [editDueDate, setEditDueDate] = useState('');
   const [editPoints, setEditPoints] = useState('');
+  const [editConceptId, setEditConceptId] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // --- Teacher status board + reassign ---
+  const [rosters, setRosters] = useState<Record<number, RosterEntry[]>>({});
+  const [reassignId, setReassignId] = useState<number | null>(null);
+  const [reassignDate, setReassignDate] = useState('');
+  const [reopenIds, setReopenIds] = useState<number[]>([]);
+  const [reassigning, setReassigning] = useState(false);
+  const [answerOpenId, setAnswerOpenId] = useState<number | null>(null);
+
+  // --- Student submit box: per-assignment mode (file vs typed) and draft text ---
+  const [submitMode, setSubmitMode] = useState<Record<number, 'file' | 'text'>>({});
+  const [textDrafts, setTextDrafts] = useState<Record<number, string>>({});
+  const [resubmitOpenId, setResubmitOpenId] = useState<number | null>(null);
 
   // --- Submissions panel and grading state ---
   const [expandedId, setExpandedId] = useState<number | null>(null);
@@ -269,11 +394,16 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
   const resetComposer = () => {
     setTitle(''); setDescription(''); setDueDate(''); setPoints('');
     setSelectedDraftId(null); setShowComposer(false);
+    setNewFile(null); setNewConceptId(''); setComposerMode('new');
   };
 
   // Open the composer and load the generated assignments that have not been posted yet.
   const openComposer = async () => {
     setShowComposer(true);
+    // Concepts for the topic/concept link (best-effort - the link is optional).
+    graphService.getGraph(courseId)
+      .then((g: any) => setConcepts((g?.nodes || []).map((n: any) => ({ id: n.id, name: n.name }))))
+      .catch(() => setConcepts([]));
     setDraftsLoading(true);
     try {
       const all = await contentGenerationService.list(courseId, 'assignment');
@@ -282,6 +412,35 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
       setError(apiErrorMessage(err, 'Could not load the generated assignments.'));
     } finally {
       setDraftsLoading(false);
+    }
+  };
+
+  // Create a fresh assignment (title, instructions, points, due date, attachment, concept link); optionally drafts a rubric right after.
+  const handleCreateNew = async () => {
+    if (!title.trim()) return;
+    setPosting(true);
+    setError('');
+    try {
+      const concept = concepts.find((c) => c.id === newConceptId);
+      const created = await assignmentService.create(courseId, {
+        title: title.trim(),
+        description: description.trim() || undefined,
+        due_date: dueDate ? new Date(dueDate).toISOString() : undefined,
+        points: points ? parseInt(points) : undefined,
+        file: newFile || undefined,
+        concept_node_id: concept?.id, concept_name: concept?.name,
+      });
+      const wantRubric = newRubricAfter;
+      resetComposer();
+      await fetchItems(true);
+      if (wantRubric) {
+        // Best-effort: a failed AI draft must not make a successful post look failed.
+        try { await toggleRubric(created.id); await handleGenerateRubric(created.id); } catch { /* shown via error state */ }
+      }
+    } catch (err: any) {
+      setError(apiErrorMessage(err, 'Failed to create assignment.'));
+    } finally {
+      setPosting(false);
     }
   };
 
@@ -321,6 +480,12 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
     setEditDescription(item.description || '');
     setEditDueDate(item.due_date ? toDatetimeLocalValue(item.due_date) : '');
     setEditPoints(item.points !== null ? String(item.points) : '');
+    setEditConceptId(item.concept_node_id || '');
+    if (concepts.length === 0) {
+      graphService.getGraph(courseId)
+        .then((g: any) => setConcepts((g?.nodes || []).map((n: any) => ({ id: n.id, name: n.name }))))
+        .catch(() => undefined);
+    }
   };
 
   const cancelEdit = () => setEditingId(null);
@@ -329,11 +494,14 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
     if (!editTitle.trim()) return;
     setSaving(true);
     try {
+      const concept = concepts.find((c) => c.id === editConceptId);
       const updated = await assignmentService.update(courseId, id, {
         title: editTitle.trim(),
         description: editDescription.trim(),
         due_date: editDueDate ? new Date(editDueDate).toISOString() : undefined,
+        clear_due_date: !editDueDate,
         points: editPoints ? parseInt(editPoints) : undefined,
+        concept_node_id: editConceptId, concept_name: concept?.name,
       });
       setItems((prev) => prev.map((n) => (n.id === id ? { ...n, ...updated } : n)));
       setEditingId(null);
@@ -341,6 +509,46 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
       setError(apiErrorMessage(err, 'Failed to update assignment.'));
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Teacher: swap the reference attachment from the edit form.
+  const handleReplaceAttachment = async (id: number, file: File) => {
+    setError('');
+    try {
+      const updated = await assignmentService.replaceAttachment(courseId, id, file);
+      setItems((prev) => prev.map((n) => (n.id === id ? { ...n, ...updated } : n)));
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not attach that file.'));
+    }
+  };
+
+  // Teacher: reload the status board and the submissions list for an assignment.
+  const refreshTeacherView = async (assignmentId: number) => {
+    const [roster, subs] = await Promise.all([
+      assignmentService.roster(courseId, assignmentId),
+      assignmentService.listSubmissions(courseId, assignmentId),
+    ]);
+    setRosters((prev) => ({ ...prev, [assignmentId]: roster }));
+    setSubmissions((prev) => ({ ...prev, [assignmentId]: subs }));
+  };
+
+  // Teacher: set a new deadline for the class and reopen returned work for the ticked students.
+  const handleReassign = async (assignmentId: number) => {
+    if (!reassignDate) return;
+    setReassigning(true);
+    setError('');
+    try {
+      const updated = await assignmentService.reassign(courseId, assignmentId, {
+        due_date: new Date(reassignDate).toISOString(), reopen_student_ids: reopenIds,
+      });
+      setItems((prev) => prev.map((n) => (n.id === assignmentId ? { ...n, ...updated } : n)));
+      setReassignId(null); setReopenIds([]); setReassignDate('');
+      await refreshTeacherView(assignmentId);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not reassign this assignment.'));
+    } finally {
+      setReassigning(false);
     }
   };
 
@@ -362,13 +570,10 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
       return;
     }
     setExpandedId(assignmentId);
-    if (!submissions[assignmentId]) {
-      try {
-        const data = await assignmentService.listSubmissions(courseId, assignmentId);
-        setSubmissions((prev) => ({ ...prev, [assignmentId]: data }));
-      } catch (err) {
-        setError(apiErrorMessage(err, 'Could not load the submissions.'));
-      }
+    try {
+      await refreshTeacherView(assignmentId);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not load the submissions.'));
     }
     // Class-wide misconceptions are best-effort extra context - never block the submissions list.
     assignmentService.listMisconceptions(courseId, assignmentId)
@@ -427,6 +632,8 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
         [assignmentId]: (prev[assignmentId] || []).map((s) => (s.id === submissionId ? updated : s)),
       }));
       setEditingGradeId(null);
+      assignmentService.roster(courseId, assignmentId).then((r) => setRosters((prev) => ({ ...prev, [assignmentId]: r }))).catch(() => undefined);
+      fetchItems(true);
     } catch (err: any) {
       setError(apiErrorMessage(err, 'Failed to save grade.'));
     } finally {
@@ -455,6 +662,8 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
         delete next[submissionId];
         return next;
       });
+      assignmentService.roster(courseId, assignmentId).then((r) => setRosters((prev) => ({ ...prev, [assignmentId]: r }))).catch(() => undefined);
+      fetchItems(true);
     } catch (err: any) {
       setError(apiErrorMessage(err, 'Failed to approve grade.'));
     } finally {
@@ -480,12 +689,14 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
   };
 
   // Student: upload (or replace) their submission file and store the returned summary on the assignment.
-  const handleSubmit = async (assignmentId: number, file: File) => {
+  const handleSubmit = async (assignmentId: number, work: File | { text: string }) => {
     setSubmittingId(assignmentId);
     setError('');
     try {
-      const summary = await assignmentService.submit(courseId, assignmentId, file);
+      const summary = await assignmentService.submit(courseId, assignmentId, work);
       setItems((prev) => prev.map((n) => (n.id === assignmentId ? { ...n, my_submission: summary } : n)));
+      setResubmitOpenId(null);
+      setTextDrafts((prev) => ({ ...prev, [assignmentId]: '' }));
     } catch (err: any) {
       setError(apiErrorMessage(err, 'Failed to submit assignment.'));
     } finally {
@@ -514,48 +725,66 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
 
       {isTeacher && showComposer && (
         <div className="border border-border rounded-xl p-4 mb-5 bg-background space-y-3">
-          {/* Step 1: choose one of the assignments generated in Content Studio. */}
-          <p className="text-xs font-bold text-text-secondary uppercase tracking-wider">Select a generated assignment</p>
-          {draftsLoading ? (
-            <p className="text-xs text-text-muted">Loading generated assignments...</p>
-          ) : drafts.length === 0 ? (
-            <div className="text-xs text-text-muted border border-dashed border-border rounded-lg p-3">
-              No unposted generated assignments yet. Generate one in Content Studio (choose <strong>Assignment</strong>), then come back here to post it.
-            </div>
-          ) : (
-            <div className="space-y-1.5 max-h-56 overflow-y-auto">
-              {drafts.map((d) => (
-                <button
-                  key={d.id}
-                  onClick={() => selectDraft(d)}
-                  className={`w-full text-left flex items-center gap-2 rounded-lg border px-3 py-2 transition-all ${
-                    selectedDraftId === d.id ? 'border-primary bg-primary-muted/40' : 'border-border bg-surface hover:border-primary/40'
-                  }`}
-                >
-                  <FileText className="w-4 h-4 text-secondary shrink-0" />
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-text-primary truncate">{d.payload?.title || d.title}</p>
-                    <p className="text-[11px] text-text-muted truncate">{d.concept_name} · {d.payload?.points ?? '-'} pts · {d.payload?.criteria?.length ?? 0} rubric criteria</p>
-                  </div>
-                  {selectedDraftId === d.id && <Check className="w-4 h-4 text-primary ml-auto shrink-0" />}
-                </button>
-              ))}
-            </div>
+          <div className="flex items-center gap-2">
+            {([['new', 'New assignment'], ['draft', 'From Content Studio']] as const).map(([mode, label]) => (
+              <button
+                key={mode}
+                onClick={() => setComposerMode(mode)}
+                className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition-all ${
+                  composerMode === mode ? 'border-primary/40 bg-primary-muted text-primary' : 'border-border bg-surface text-text-secondary hover:text-text-primary'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {composerMode === 'draft' && (
+            <>
+              {/* Choose one of the assignments generated in Content Studio. */}
+              <p className="text-xs font-bold text-text-secondary uppercase tracking-wider">Select a generated assignment</p>
+              {draftsLoading ? (
+                <p className="text-xs text-text-muted">Loading generated assignments...</p>
+              ) : drafts.length === 0 ? (
+                <div className="text-xs text-text-muted border border-dashed border-border rounded-lg p-3">
+                  No unposted generated assignments yet. Generate one in Content Studio (choose <strong>Assignment</strong>), then post it from there or come back here.
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                  {drafts.map((d) => (
+                    <button
+                      key={d.id}
+                      onClick={() => selectDraft(d)}
+                      className={`w-full text-left flex items-center gap-2 rounded-lg border px-3 py-2 transition-all ${
+                        selectedDraftId === d.id ? 'border-primary bg-primary-muted/40' : 'border-border bg-surface hover:border-primary/40'
+                      }`}
+                    >
+                      <FileText className="w-4 h-4 text-secondary shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-text-primary truncate">{d.payload?.title || d.title}</p>
+                        <p className="text-[11px] text-text-muted truncate">{d.concept_name} · {d.payload?.points ?? '-'} pts · {d.payload?.criteria?.length ?? 0} rubric criteria</p>
+                      </div>
+                      {selectedDraftId === d.id && <Check className="w-4 h-4 text-primary ml-auto shrink-0" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
           )}
 
-          {/* Step 2: adjust what students see; the Word handout + rubric is attached automatically. */}
-          {selectedDraftId !== null && (
+          {/* Details students see; for a Studio draft the Word handout + rubric are attached automatically. */}
+          {(composerMode === 'new' || selectedDraftId !== null) && (
             <>
               <input
                 className="input-light w-full"
-                placeholder="Assignment title"
+                placeholder="Title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
               />
               <textarea
                 className="input-light w-full resize-none"
-                rows={3}
-                placeholder="Description shown to students"
+                rows={4}
+                placeholder="Instructions shown to students"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />
@@ -579,17 +808,39 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
                   />
                 </div>
               </div>
-              <p className="flex items-center gap-1.5 text-xs text-text-muted">
-                <Paperclip className="w-3.5 h-3.5" />
-                The assignment handout and detailed rubric will be attached as a Word document for students.
-              </p>
+              {composerMode === 'new' && (
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-text-secondary mb-1">Topic / concept (optional)</label>
+                    <select className="input-light w-full text-sm" value={newConceptId} onChange={(e) => setNewConceptId(e.target.value)}>
+                      <option value="">No concept link</option>
+                      {concepts.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-text-secondary cursor-pointer w-fit">
+                    <Paperclip className="w-3.5 h-3.5" />
+                    <span className="text-primary hover:underline">{newFile ? newFile.name : 'Attach a file (brief, template…)'}</span>
+                    <input type="file" className="hidden" onChange={(e) => setNewFile(e.target.files?.[0] || null)} />
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer w-fit">
+                    <input type="checkbox" checked={newRubricAfter} onChange={(e) => setNewRubricAfter(e.target.checked)} />
+                    Draft a grading rubric with AI after posting (you can edit it)
+                  </label>
+                </>
+              )}
+              {composerMode === 'draft' && (
+                <p className="flex items-center gap-1.5 text-xs text-text-muted">
+                  <Paperclip className="w-3.5 h-3.5" />
+                  The assignment handout and detailed rubric will be attached as a Word document for students.
+                </p>
+              )}
             </>
           )}
           <div className="flex justify-end gap-2">
             <button onClick={resetComposer} className="btn-ghost text-xs px-3 py-1.5">Cancel</button>
             <button
-              onClick={handlePost}
-              disabled={posting || selectedDraftId === null || !title.trim()}
+              onClick={composerMode === 'new' ? handleCreateNew : handlePost}
+              disabled={posting || !title.trim() || (composerMode === 'draft' && selectedDraftId === null)}
               className="btn-primary text-xs px-3.5 py-1.5 disabled:opacity-50"
             >
               {posting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
@@ -623,6 +874,18 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
                       <input type="datetime-local" className="input-light w-full text-sm" value={editDueDate} onChange={(e) => setEditDueDate(e.target.value)} />
                       <input type="number" min="0" className="input-light w-full text-sm" value={editPoints} onChange={(e) => setEditPoints(e.target.value)} />
                     </div>
+                    <select className="input-light w-full text-sm" value={editConceptId} onChange={(e) => setEditConceptId(e.target.value)}>
+                      <option value="">No concept link</option>
+                      {editConceptId && !concepts.some((c) => c.id === editConceptId) && (
+                        <option value={editConceptId}>{item.concept_name || editConceptId}</option>
+                      )}
+                      {concepts.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                    <label className="flex items-center gap-2 text-xs font-semibold text-text-secondary cursor-pointer w-fit">
+                      <Paperclip className="w-3.5 h-3.5" />
+                      <span className="text-primary hover:underline">{item.attachment_filename ? `Replace attachment (${item.attachment_filename})` : 'Add attachment'}</span>
+                      <input type="file" className="hidden" onChange={(e) => e.target.files?.[0] && handleReplaceAttachment(item.id, e.target.files[0])} />
+                    </label>
                     <div className="flex justify-end gap-2">
                       <button onClick={cancelEdit} className="btn-ghost text-xs px-3 py-1.5"><X className="w-3.5 h-3.5" /> Cancel</button>
                       <button onClick={() => saveEdit(item.id)} disabled={saving} className="btn-primary text-xs px-3 py-1.5 disabled:opacity-50">
@@ -645,6 +908,12 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
                           {item.points !== null && (
                             <span className="text-[12px] font-bold text-text-muted">{item.points} pts</span>
                           )}
+                          {item.concept_name && (
+                            <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-secondary">
+                              <Link2 className="w-3 h-3" /> {item.concept_name}
+                            </span>
+                          )}
+                          {!isTeacher && <StatusChip status={studentStatus(item)} />}
                           {item.attachment_filename && (
                             <button
                               onClick={() => downloadAuthenticated(assignmentService.downloadAttachmentUrl(courseId, item.id), item.attachment_filename!)}
@@ -675,8 +944,12 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
                           className="flex items-center gap-1 text-xs font-semibold text-secondary hover:underline"
                         >
                           {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                          {item.submission_count ?? 0} submission{item.submission_count === 1 ? '' : 's'}
+                          {item.submission_count ?? 0} of {item.enrolled_count ?? item.submission_count ?? 0} turned in
                         </button>
+                        {(item.missing_count ?? 0) > 0 && <StatusChip status="Missing" />}
+                        {(item.late_count ?? 0) > 0 && <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">{item.late_count} late</span>}
+                        {(item.to_review_count ?? 0) > 0 && <span className="text-[11px] font-bold text-text-muted">{item.to_review_count} to review</span>}
+                        {(item.graded_count ?? 0) > 0 && <span className="text-[11px] font-bold text-violet-600 dark:text-violet-400">{item.graded_count} graded</span>}
                         <button
                           onClick={() => toggleRubric(item.id)}
                           className="flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
@@ -688,53 +961,108 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
                       </div>
                     ) : (
                       <div className="mt-3">
-                        {item.my_submission ? (
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/10 dark:border-emerald-500/20 rounded-lg px-3 py-2">
-                              <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                Submitted {item.my_submission.is_late ? '(late)' : ''} — {item.my_submission.file_filename}
-                                {item.my_submission.grade !== null && ` · Grade: ${Math.round(item.my_submission.grade)}/100`}
-                                {item.my_submission.grade_status === 'PendingReview' && ' · Grading in review'}
-                              </span>
-                              <label className="text-xs font-semibold text-primary hover:underline cursor-pointer">
-                                Resubmit
-                                <input
-                                  type="file" className="hidden"
-                                  disabled={submittingId === item.id}
-                                  onChange={(e) => e.target.files?.[0] && handleSubmit(item.id, e.target.files[0])}
-                                />
-                              </label>
-                            </div>
-                            {item.my_submission.feedback && (
-                              <div>
-                                <button
-                                  onClick={() => setFeedbackOpenId(feedbackOpenId === item.my_submission!.id ? null : item.my_submission!.id)}
-                                  className="flex items-center gap-1 text-[12px] font-semibold text-secondary hover:underline"
-                                >
-                                  <MessageSquare className="w-3 h-3" />
-                                  {feedbackOpenId === item.my_submission.id ? 'Hide feedback' : 'View feedback'}
-                                </button>
-                                {feedbackOpenId === item.my_submission.id && (
-                                  <div className="mt-1.5 bg-background border border-border rounded-lg p-3 text-xs text-text-secondary whitespace-pre-wrap">
-                                    {item.my_submission.feedback}
+                        {(() => {
+                          const mine = item.my_submission;
+                          const pastDue = !!item.due_date && parseUtc(item.due_date).getTime() < Date.now();
+                          // Work can be changed until the deadline, and never after it has been graded and returned.
+                          const canChange = !!mine ? (mine.grade_status !== 'Approved' && !pastDue) : true;
+                          const showBox = !mine || resubmitOpenId === item.id;
+                          const mode = submitMode[item.id] || 'file';
+                          const draftText = textDrafts[item.id] || '';
+                          return (
+                            <div className="space-y-2">
+                              {mine && (
+                                <div className="bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/10 dark:border-emerald-500/20 rounded-lg px-3 py-2 space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      {mine.grade_status === 'Approved' ? 'Graded' : mine.is_late ? 'Turned in late' : 'Turned in'}
+                                      {mine.file_filename ? ` — ${mine.file_filename}` : ' — typed answer'}
+                                      {mine.grade !== null && ` · Grade: ${Math.round(mine.grade)}/100`}
+                                      {mine.grade_status === 'PendingReview' && ' · Grading in review'}
+                                    </span>
+                                    {canChange && resubmitOpenId !== item.id && (
+                                      <button onClick={() => setResubmitOpenId(item.id)} className="text-xs font-semibold text-primary hover:underline">
+                                        Resubmit
+                                      </button>
+                                    )}
                                   </div>
-                                )}
-                                {feedbackOpenId === item.my_submission.id && <MisconceptionList items={item.my_submission.misconceptions} audience="student" />}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <label className="flex items-center justify-center gap-2 border-2 border-dashed border-border rounded-lg py-2.5 text-xs font-semibold text-text-secondary hover:border-primary/40 hover:bg-primary-muted/30 cursor-pointer transition-all">
-                            {submittingId === item.id ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                            Submit your work
-                            <input
-                              type="file" className="hidden"
-                              disabled={submittingId === item.id}
-                              onChange={(e) => e.target.files?.[0] && handleSubmit(item.id, e.target.files[0])}
-                            />
-                          </label>
-                        )}
+                                  {mine.text_body && (
+                                    <p className="text-[12px] text-text-secondary whitespace-pre-wrap border-t border-emerald-200/60 dark:border-emerald-500/20 pt-1.5 max-h-40 overflow-y-auto">{mine.text_body}</p>
+                                  )}
+                                  {!canChange && mine.grade_status !== 'Approved' && (
+                                    <p className="text-[11px] text-text-muted">The deadline has passed, so this submission is locked.</p>
+                                  )}
+                                </div>
+                              )}
+                              {showBox && (
+                                <div className="border border-border rounded-lg p-3 space-y-2">
+                                  <div className="flex items-center gap-2">
+                                    {([['file', 'Upload file', Upload], ['text', 'Type answer', Type]] as const).map(([m, label, Icon]) => (
+                                      <button
+                                        key={m}
+                                        onClick={() => setSubmitMode((prev) => ({ ...prev, [item.id]: m }))}
+                                        className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border transition-all ${
+                                          mode === m ? 'border-primary/40 bg-primary-muted text-primary' : 'border-border text-text-secondary hover:text-text-primary'
+                                        }`}
+                                      >
+                                        <Icon className="w-3.5 h-3.5" /> {label}
+                                      </button>
+                                    ))}
+                                    {mine && (
+                                      <button onClick={() => setResubmitOpenId(null)} className="ml-auto text-xs font-semibold text-text-muted hover:text-text-primary">Cancel</button>
+                                    )}
+                                  </div>
+                                  {mode === 'file' ? (
+                                    <label className="flex items-center justify-center gap-2 border-2 border-dashed border-border rounded-lg py-2.5 text-xs font-semibold text-text-secondary hover:border-primary/40 hover:bg-primary-muted/30 cursor-pointer transition-all">
+                                      {submittingId === item.id ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                                      {mine ? 'Choose a replacement file (pdf, docx, …)' : 'Choose a file to submit (pdf, docx, …)'}
+                                      <input
+                                        type="file" className="hidden"
+                                        disabled={submittingId === item.id}
+                                        onChange={(e) => e.target.files?.[0] && handleSubmit(item.id, e.target.files[0])}
+                                      />
+                                    </label>
+                                  ) : (
+                                    <>
+                                      <textarea
+                                        className="input-light w-full resize-y text-sm"
+                                        rows={6}
+                                        placeholder="Type your answer here…"
+                                        value={draftText}
+                                        onChange={(e) => setTextDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                                      />
+                                      <div className="flex items-center justify-between">
+                                        <span className="text-[11px] text-text-muted">{draftText.trim() ? draftText.trim().split(/\s+/).length : 0} words</span>
+                                        <button
+                                          onClick={() => handleSubmit(item.id, { text: draftText })}
+                                          disabled={submittingId === item.id || !draftText.trim()}
+                                          className="btn-primary text-xs px-3 py-1.5 disabled:opacity-50"
+                                        >
+                                          {submittingId === item.id ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                                          {mine ? 'Resubmit' : 'Turn in'}
+                                        </button>
+                                      </div>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                              {mine?.feedback && (
+                                <div>
+                                  <button
+                                    onClick={() => setFeedbackOpenId(feedbackOpenId === mine.id ? null : mine.id)}
+                                    className="flex items-center gap-1 text-[12px] font-semibold text-secondary hover:underline"
+                                  >
+                                    <MessageSquare className="w-3 h-3" />
+                                    {feedbackOpenId === mine.id ? 'Hide feedback' : 'View feedback'}
+                                  </button>
+                                  {feedbackOpenId === mine.id && <StudentFeedbackPanel sub={mine} courseId={courseId} />}
+                                  {feedbackOpenId === mine.id && <MisconceptionList items={mine.misconceptions} audience="student" />}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
 
@@ -863,6 +1191,51 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
 
                     {isTeacher && isExpanded && (
                       <div className="mt-3 border-t border-border pt-3 space-y-2">
+                        {/* Status board: who turned it in, who is missing or late, who is graded. */}
+                        {rosters[item.id] && (
+                          <div className="bg-background border border-border rounded-lg p-2.5 space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Users className="w-3.5 h-3.5 text-text-muted" />
+                              {(['Submitted', 'Late', 'Missing', 'Assigned', 'Graded'] as RosterStatus[]).map((st) => {
+                                const n = rosters[item.id].filter((r) => r.status === st).length;
+                                return n > 0 ? <span key={st} className="inline-flex items-center gap-1"><StatusChip status={st} /><span className="text-[11px] font-bold text-text-muted">{n}</span></span> : null;
+                              })}
+                              <button
+                                onClick={() => { setReassignId(reassignId === item.id ? null : item.id); setReassignDate(item.due_date ? toDatetimeLocalValue(item.due_date) : ''); setReopenIds([]); }}
+                                className="ml-auto flex items-center gap-1 text-[12px] font-semibold text-primary hover:underline"
+                              >
+                                <CalendarClock className="w-3.5 h-3.5" /> Reassign
+                              </button>
+                            </div>
+                            {rosters[item.id].filter((r) => r.status === 'Missing' || r.status === 'Assigned').length > 0 && (
+                              <p className="text-[12px] text-text-secondary">
+                                <span className="font-semibold text-text-primary">Not turned in:</span>{' '}
+                                {rosters[item.id].filter((r) => r.status === 'Missing' || r.status === 'Assigned').map((r) => r.student_name).join(', ')}
+                              </p>
+                            )}
+                            {reassignId === item.id && (
+                              <div className="border-t border-border pt-2 space-y-2">
+                                <p className="text-[11px] text-text-muted">Set a new deadline for the class. Tick students whose returned work should be reopened so they can revise and resubmit.</p>
+                                <input type="datetime-local" className="input-light text-sm" value={reassignDate} onChange={(e) => setReassignDate(e.target.value)} />
+                                {rosters[item.id].filter((r) => r.status === 'Graded').map((r) => (
+                                  <label key={r.student_id} className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer">
+                                    <input
+                                      type="checkbox" checked={reopenIds.includes(r.student_id)}
+                                      onChange={(e) => setReopenIds((prev) => e.target.checked ? [...prev, r.student_id] : prev.filter((x) => x !== r.student_id))}
+                                    />
+                                    Reopen {r.student_name}'s returned work
+                                  </label>
+                                ))}
+                                <div className="flex justify-end gap-2">
+                                  <button onClick={() => setReassignId(null)} className="btn-ghost text-[12px] px-2.5 py-1">Cancel</button>
+                                  <button onClick={() => handleReassign(item.id)} disabled={reassigning || !reassignDate} className="btn-primary text-[12px] px-2.5 py-1 disabled:opacity-50">
+                                    {reassigning ? 'Saving…' : 'Reassign'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
                         {!submissions[item.id] ? (
                           <p className="text-xs text-text-muted">Loading submissions...</p>
                         ) : submissions[item.id].length === 0 ? (
@@ -901,9 +1274,12 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
                             <div key={sub.id} className="bg-background rounded-lg px-3 py-2 space-y-2">
                               <div className="flex items-center justify-between gap-2">
                                 <div className="min-w-0">
-                                  <p className="text-xs font-semibold text-text-primary truncate">{sub.student_name}</p>
+                                  <p className="text-xs font-semibold text-text-primary truncate">
+                                    {sub.student_name}{' '}
+                                    <StatusChip status={sub.grade_status === 'Approved' ? 'Graded' : sub.is_late ? 'Late' : 'Submitted'} />
+                                  </p>
                                   <p className="text-[11px] text-text-muted truncate">
-                                    {sub.file_filename} {sub.is_late && <span className="text-rose-500 dark:text-rose-400 font-bold">· LATE</span>}
+                                    {sub.file_filename || 'Typed answer'} {sub.is_late && <span className="text-rose-500 dark:text-rose-400 font-bold">· LATE</span>}
                                     {sub.grade !== null && <span className="ml-1.5 font-bold text-secondary">· {Math.round(sub.grade)}/100</span>}
                                     {sub.grade_status === 'PendingReview' && (
                                       <span className="ml-1.5 font-bold text-amber-600 dark:text-amber-400">· Pending review</span>
@@ -924,7 +1300,7 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
                                     {sub.grade !== null ? 'Re-grade' : 'Grade'}
                                   </button>
                                   <button
-                                    onClick={() => downloadAuthenticated(assignmentService.downloadSubmissionUrl(courseId, item.id, sub.id), sub.file_filename)}
+                                    onClick={() => downloadAuthenticated(assignmentService.downloadSubmissionUrl(courseId, item.id, sub.id), sub.file_filename || 'typed-answer.txt')}
                                     className="p-1.5 text-text-muted hover:text-primary hover:bg-primary-muted rounded-lg transition-all"
                                     title="Download submission"
                                   >
@@ -933,6 +1309,16 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
                                 </div>
                               </div>
 
+                              {sub.text_body && (
+                                <div>
+                                  <button onClick={() => setAnswerOpenId(answerOpenId === sub.id ? null : sub.id)} className="flex items-center gap-1 text-[12px] font-semibold text-secondary hover:underline">
+                                    <Type className="w-3 h-3" /> {answerOpenId === sub.id ? 'Hide answer' : 'Read typed answer'}
+                                  </button>
+                                  {answerOpenId === sub.id && (
+                                    <div className="mt-1 bg-surface border border-border rounded-lg p-2.5 text-[12px] text-text-secondary whitespace-pre-wrap max-h-64 overflow-y-auto">{sub.text_body}</div>
+                                  )}
+                                </div>
+                              )}
                               {sub.feedback && editingGradeId !== sub.id && (
                                 <div className="bg-surface border border-border rounded-lg p-2.5 text-[12px] text-text-secondary whitespace-pre-wrap">
                                   {sub.feedback}
@@ -980,7 +1366,7 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
                                       disabled={approvingId === sub.id || rejectingId === sub.id}
                                       className="btn-primary text-[12px] px-2.5 py-1 disabled:opacity-50"
                                     >
-                                      {approvingId === sub.id ? 'Approving...' : 'Approve grade'}
+                                      {approvingId === sub.id ? 'Returning...' : 'Approve & return'}
                                     </button>
                                   </div>
                                 </div>
@@ -1020,7 +1406,7 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
                                   onClick={() => startEditGrade(sub)}
                                   className="flex items-center gap-1 text-[12px] font-semibold text-text-muted hover:text-secondary"
                                 >
-                                  <Pencil className="w-3 h-3" /> {sub.grade !== null ? 'Edit grade manually' : 'Enter grade manually'}
+                                  <Pencil className="w-3 h-3" /> {sub.grade_status === 'Approved' ? 'Edit grade & feedback' : 'Grade & return with feedback'}
                                 </button>
                               )}
                             </div>

@@ -70,6 +70,7 @@ def _to_out(db: Session, exam: Exam) -> ExamOut:
         shuffle_questions=exam.shuffle_questions, shuffle_options=exam.shuffle_options,
         max_attempts=exam.max_attempts, pass_mark=exam.pass_mark,
         show_answers_after=exam.show_answers_after,
+        opens_at=exam.opens_at, closes_at=exam.closes_at,
         status=exam.status, created_at=exam.created_at,
     )
 
@@ -112,6 +113,7 @@ def create_exam(
         shuffle_questions=payload.shuffle_questions, shuffle_options=payload.shuffle_options,
         max_attempts=payload.max_attempts, pass_mark=payload.pass_mark,
         show_answers_after=payload.show_answers_after,
+        opens_at=payload.opens_at, closes_at=payload.closes_at,
         created_by_id=current_teacher.id,
     )
     db.add(exam)
@@ -178,6 +180,12 @@ def update_exam(
         value = getattr(payload, field)
         if value is not None:
             setattr(exam, field, value)
+    if payload.opens_at is not None:
+        exam.opens_at = payload.opens_at
+    if payload.closes_at is not None:
+        exam.closes_at = payload.closes_at
+    if exam.opens_at and exam.closes_at and exam.closes_at <= exam.opens_at:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="An exam must close after it opens.")
     if payload.status is not None:
         if payload.status not in ("Draft", "Published", "Closed"):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unknown exam status.")
@@ -343,7 +351,7 @@ def submit_exam_attempt(
             for c in result.get("concept_scores", []):
                 mastery_service.record_evidence(
                     db, current_user.id, course_id, course.catalog_id,
-                    c["concept_node_id"], exam.title, c["score"],
+                    c["concept_node_id"], c.get("concept_name") or exam.title, c["score"],
                     source_type="quiz", source_id=exam.id,
                 )
     except Exception as e:
@@ -387,4 +395,20 @@ def submit_exam_attempt(
     )
     db.commit()
 
-    return ExamResultOut(attempt_id=attempt.id, late=late, **result)
+    concept_feedback: list = []
+    try:
+        from app.adaptive_engine.service import WEAK_MASTERY_THRESHOLD
+        from app.rag.sources import find_concept_sources
+        scores = result.get("concept_scores", [])
+        weak = [c for c in scores if c["score"] < WEAK_MASTERY_THRESHOLD and c.get("concept_name")]
+        found = find_concept_sources(db, course, [(c["concept_node_id"], c["concept_name"]) for c in weak])
+        concept_feedback = [
+            {"concept_node_id": c["concept_node_id"], "concept_name": c.get("concept_name") or "",
+             "score": round(c["score"]), "weak": c["score"] < WEAK_MASTERY_THRESHOLD,
+             "sources": found.get(c["concept_node_id"], [])}
+            for c in sorted(scores, key=lambda c: c["score"])
+        ]
+    except Exception as e:
+        logger.warning("Could not build exam concept feedback for exam %s: %s", exam.id, e)
+
+    return ExamResultOut(attempt_id=attempt.id, late=late, concept_feedback=concept_feedback, **result)

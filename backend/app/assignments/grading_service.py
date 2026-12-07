@@ -121,6 +121,19 @@ def _extract_submission_text(file_bytes: bytes, extension: str) -> str:
         tmp_path.unlink(missing_ok=True)
 
 
+def get_submission_text(submission) -> str:
+    """The text of a submission, whichever way it was handed in: a typed answer is the
+    body as-is; an uploaded file is downloaded and extracted. Grading, the similarity
+    check and mastery evidence all go through this, so both modes are treated alike."""
+    if getattr(submission, "text_body", None):
+        return submission.text_body
+    if not submission.file_url:
+        return ""
+    from app.upload.services import download_stored_file
+    data = download_stored_file(submission.file_url)
+    return _extract_submission_text(data, Path(submission.file_filename or "").suffix)
+
+
 @trace_ai_call("assignment-grading")
 def grade_submission_text(
     assignment_title: str,

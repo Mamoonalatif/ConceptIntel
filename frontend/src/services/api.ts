@@ -736,7 +736,8 @@ export const uploadService = {
   },
   // Semantic search over the course material.
   searchContent: async (courseId: number, query: string): Promise<ContentSearchResult[]> => {
-    const res = await api.get(`/files/course/${courseId}/search`, { params: { q: query } });
+    // 60s: the first search after a backend restart may have to load the embedding model.
+    const res = await api.get(`/files/course/${courseId}/search`, { params: { q: query }, timeout: 60000 });
     return res.data;
   },
   // Deletes an uploaded file.
@@ -1155,7 +1156,9 @@ export const announcementService = {
 // Shape returned by /courses/{id}/assignments - matches backend/app/assignments/schemas.py
 export interface SubmissionSummary {
   id: number;
-  file_filename: string;
+  // Exactly one of these is set: an uploaded file, or the student's typed answer.
+  file_filename: string | null;
+  text_body?: string | null;
   submitted_at: string;
   is_late: boolean;
   grade: number | null;
@@ -1165,6 +1168,31 @@ export interface SubmissionSummary {
   grade_status: 'Ungraded' | 'PendingReview' | 'Approved';
   // AI-detected misconceptions; only present once the teacher approved the grade.
   misconceptions?: Misconception[] | null;
+  // Approved grades only: per-criterion breakdown and per-concept results with the
+  // approved study material to revise (see backend _concept_feedback).
+  rubric_scores?: RubricCriterionScore[] | null;
+  concept_feedback?: ConceptFeedback[] | null;
+}
+
+// A course file (and chapter/page) that covers a concept - "Review in lecture: PF_CH01.pdf, Chapter 2".
+export interface LectureSource {
+  file_id: number;
+  filename: string;
+  chapter_number: number | null;
+  chapter_title: string | null;
+  page_number: number | null;
+  excerpt: string;
+  label: string;
+  url: string; // API path of the authenticated file download, e.g. /files/12
+}
+
+export interface ConceptFeedback {
+  concept_node_id: string;
+  concept_name: string;
+  score: number;
+  weak: boolean;
+  materials: { content_id: number; content_type: string; title: string }[];
+  sources?: LectureSource[];
 }
 
 // A genuine conceptual error the AI found in a submission, with the correct idea.
@@ -1211,10 +1239,28 @@ export interface AssignmentItem {
   due_date: string | null;
   points: number | null;
   attachment_filename: string | null;
+  concept_node_id?: string | null;
+  concept_name?: string | null;
   created_at: string;
   updated_at: string | null;
   my_submission: SubmissionSummary | null;
   submission_count: number | null;
+  // Teacher-only roll-up for the status chips.
+  enrolled_count?: number | null;
+  missing_count?: number | null;
+  late_count?: number | null;
+  to_review_count?: number | null;
+  graded_count?: number | null;
+}
+
+// Where one enrolled student stands on an assignment (teacher's status board).
+export type RosterStatus = 'Assigned' | 'Missing' | 'Submitted' | 'Late' | 'Graded';
+export interface RosterEntry {
+  student_id: number;
+  student_name: string | null;
+  student_email: string | null;
+  status: RosterStatus;
+  submission: SubmissionItem | null;
 }
 
 // Points awarded for one rubric criterion in a graded submission.
@@ -1238,7 +1284,8 @@ export interface SubmissionItem {
   student_id: number;
   student_name: string | null;
   student_email: string | null;
-  file_filename: string;
+  file_filename: string | null;
+  text_body?: string | null;
   submitted_at: string;
   is_late: boolean;
   grade: number | null;
@@ -1473,13 +1520,18 @@ export const notificationPreferencesService = {
 // style, across every course the current user has a stake in.
 export interface CalendarEventItem {
   id: number;
-  type: 'assignment' | 'meeting';
+  type: 'assignment' | 'meeting' | 'exam' | 'live_quiz' | 'schedule_topic';
   title: string;
   course_id: number;
   course_name: string;
   date: string;
   points: number | null;
   meeting_link: string | null;
+  end_date?: string | null; // exam close time / meeting end
+  status?: string | null;
+  visible_to_students?: boolean; // false = teacher-only (e.g. a Draft exam)
+  topics?: string[] | null; // schedule topics planned for that week
+  link?: string | null;
 }
 
 // Calendar Service - aggregated assignment due dates + meeting times
@@ -1511,10 +1563,15 @@ export const assignmentService = {
   // Creates an assignment (optional attachment).
   create: async (
     courseId: number,
-    data: { title: string; description?: string; due_date?: string; points?: number; file?: File }
+    data: {
+      title: string; description?: string; due_date?: string; points?: number; file?: File;
+      concept_node_id?: string; concept_name?: string;
+    }
   ): Promise<AssignmentItem> => {
     const formData = new FormData();
     formData.append('title', data.title);
+    if (data.concept_node_id) formData.append('concept_node_id', data.concept_node_id);
+    if (data.concept_name) formData.append('concept_name', data.concept_name);
     if (data.description) formData.append('description', data.description);
     if (data.due_date) formData.append('due_date', data.due_date);
     if (data.points !== undefined) formData.append('points', String(data.points));
@@ -1529,9 +1586,33 @@ export const assignmentService = {
   update: async (
     courseId: number,
     assignmentId: number,
-    data: { title?: string; description?: string; due_date?: string; points?: number }
+    data: {
+      title?: string; description?: string; due_date?: string; points?: number; clear_due_date?: boolean;
+      concept_node_id?: string; concept_name?: string;
+    }
   ): Promise<AssignmentItem> => {
     const res = await api.patch(`/courses/${courseId}/assignments/${assignmentId}`, data);
+    return res.data;
+  },
+  // Teacher: attach or swap the reference file after posting.
+  replaceAttachment: async (courseId: number, assignmentId: number, file: File): Promise<AssignmentItem> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await api.post(`/courses/${courseId}/assignments/${assignmentId}/attachment`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }, timeout: 60000,
+    });
+    return res.data;
+  },
+  // Teacher: new deadline for the class; optionally reopen returned work for some students.
+  reassign: async (
+    courseId: number, assignmentId: number, data: { due_date: string; reopen_student_ids?: number[] }
+  ): Promise<AssignmentItem> => {
+    const res = await api.post(`/courses/${courseId}/assignments/${assignmentId}/reassign`, data);
+    return res.data;
+  },
+  // Teacher: every enrolled student with their status (Assigned/Missing/Submitted/Late/Graded).
+  roster: async (courseId: number, assignmentId: number): Promise<RosterEntry[]> => {
+    const res = await api.get(`/courses/${courseId}/assignments/${assignmentId}/roster`, { cache: false } as any);
     return res.data;
   },
   // Deletes an assignment.
@@ -1541,10 +1622,11 @@ export const assignmentService = {
   // Builds the attachment download URL.
   downloadAttachmentUrl: (courseId: number, assignmentId: number) =>
     `${API_URL}/courses/${courseId}/assignments/${assignmentId}/download`,
-  // Student uploads a submission.
-  submit: async (courseId: number, assignmentId: number, file: File): Promise<SubmissionSummary> => {
+  // Student hands in work: an uploaded file OR typed text (exactly one).
+  submit: async (courseId: number, assignmentId: number, work: File | { text: string }): Promise<SubmissionSummary> => {
     const formData = new FormData();
-    formData.append('file', file);
+    if (work instanceof File) formData.append('file', work);
+    else formData.append('text', work.text);
     const res = await api.post(`/courses/${courseId}/assignments/${assignmentId}/submit`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 60000,
@@ -2208,6 +2290,8 @@ export interface ExamItem {
   max_attempts: number;
   pass_mark: number;
   show_answers_after: boolean;
+  opens_at?: string | null; // availability window, shown on both calendars
+  closes_at?: string | null;
   status: 'Draft' | 'Published' | 'Closed';
   created_at: string;
 }
@@ -2253,6 +2337,7 @@ export interface ExamResult {
     points_earned: number; correct: boolean; answered: boolean;
     explanation?: string; answer_key?: string;
   }>;
+  concept_feedback?: ConceptFeedback[]; // per concept; weak ones carry lecture `sources`
 }
 
 // One student attempt, for the teacher's results table.
@@ -2596,6 +2681,7 @@ export interface RevisionPlanItem {
   dependents_count: number;
   reason: string;
   recommended_materials: Array<{ content_id: number; content_type: string; title: string }>;
+  sources?: LectureSource[];
 }
 
 // A personalised revision plan.
@@ -2652,6 +2738,7 @@ export interface ConceptMasteryStat {
   avg_mastery: number;
   students_with_evidence: number;
   at_risk_count: number;
+  sources?: LectureSource[]; // lectures to revisit (weakest concepts only)
 }
 
 // Full analytics payload for a course.

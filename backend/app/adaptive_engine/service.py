@@ -48,6 +48,14 @@ def build_revision_plan(db: Session, student_id: int, course_id: int, course: Co
     if course.catalog_id:
         graph = neo4j_service.get_catalog_graph(course.catalog_id)
         edges = graph.get("edges", [])
+        # Mastery rows outlive a graph regeneration. A weak concept that is no longer in
+        # the graph cannot be studied or turned into a game (the game/content routes 404
+        # with "Concept not found"), so it is dropped rather than shown as a dead end.
+        live_ids = {n.get("id") for n in graph.get("nodes", [])}
+        if live_ids:
+            weak_concepts = [c for c in weak_concepts if c.concept_node_id in live_ids]
+            if not weak_concepts:
+                return {"course_id": course_id, "overall_progress": overall_progress, "plan": []}
 
     # Pull every Approved content item for this course once, then group by concept -
     # avoids one query per weak concept.
@@ -56,6 +64,13 @@ def build_revision_plan(db: Session, student_id: int, course_id: int, course: Co
         GeneratedContent.course_id == course_id, GeneratedContent.status == "Approved"
     ).all():
         approved_by_concept.setdefault(item.concept_node_id, []).append(item)
+
+    try:
+        from app.rag.sources import find_concept_sources
+        sources_by_concept = find_concept_sources(
+            db, course, [(c.concept_node_id, c.concept_name) for c in weak_concepts[:12]])
+    except Exception:
+        sources_by_concept = {}
 
     plan_items = []
     for concept in weak_concepts:
@@ -83,6 +98,7 @@ def build_revision_plan(db: Session, student_id: int, course_id: int, course: Co
             "recommended_materials": [
                 {"content_id": m.id, "content_type": m.content_type, "title": m.title} for m in materials
             ],
+            "sources": sources_by_concept.get(concept.concept_node_id, []),
         })
 
     # Foundational gaps first (most dependents first among those), then by lowest mastery.

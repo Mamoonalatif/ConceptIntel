@@ -36,6 +36,11 @@ class NotificationType:
     CONTENT_GENERATION_FAILED = "content_generation_failed"  # -> requesting teacher
     SCHEDULE_APPROVED = "schedule_approved"                  # -> submitting teacher
     SCHEDULE_REJECTED = "schedule_rejected"                  # -> submitting teacher
+    # Teacher-automation pipeline (app/automation): the daily job prepared material /
+    # the schedule has no assignment or quiz this week.
+    AUTOMATION_CONTENT_READY = "automation_content_ready"    # -> teacher
+    ASSIGNMENT_REMINDER = "assignment_reminder"              # -> teacher
+    EVENT_REMINDER = "event_reminder"                        # -> students/teacher, 24h and 1h before a meeting, exam or due date
 
 
 # priority drives icon/color on the frontend: "info" | "success" | "warning" | "error"
@@ -56,6 +61,9 @@ DEFAULT_PRIORITY = {
     NotificationType.GRAPH_EDIT_REJECTED: "warning",
     NotificationType.SCHEDULE_APPROVED: "success",
     NotificationType.SCHEDULE_REJECTED: "warning",
+    NotificationType.AUTOMATION_CONTENT_READY: "success",
+    NotificationType.ASSIGNMENT_REMINDER: "warning",
+    NotificationType.EVENT_REMINDER: "warning",
     NotificationType.TEACHER_REQUEST_SUBMITTED: "info",
     NotificationType.ACCOUNT_APPROVED: "success",
     NotificationType.ANNOUNCEMENT_POSTED: "info",

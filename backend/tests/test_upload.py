@@ -31,7 +31,8 @@ def setup_db():
         email="teacher@test.com",
         hashed_password=hash_password("password123"),
         full_name="Dr. Ashfaq",
-        role="teacher"
+        role="teacher",
+        is_verified=True
     )
     db.add(teacher)
     db.commit()

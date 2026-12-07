@@ -220,7 +220,9 @@ const CourseDetail: React.FC = () => {
         setPipelineJobs(jobsData);
       } else {
         const myCourses = roleData as any[];
-        const mine = myCourses.find((e: any) => e.course_id === idNum);
+        // /enrollment/my-courses nests the course (no top-level course_id), so match on
+        // course.id - matching e.course_id never found anything and showed a dash forever.
+        const mine = myCourses.find((e: any) => (e.course?.id ?? e.course_id) === idNum);
         setMyProgress(mine ? Math.round(mine.progress) : null);
       }
     } catch (err: any) {

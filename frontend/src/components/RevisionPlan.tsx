@@ -5,6 +5,7 @@ import { Compass, AlertTriangle, BookOpen, ChevronRight, Gamepad2, RefreshCw, X 
 import { adaptiveEngineService, gameService } from '../services/api';
 import type { RevisionPlan, ConceptGame } from '../services/api';
 import { apiErrorMessage } from '../lib/apiError';
+import { LectureSources } from './LectureSources';
 
 interface RevisionPlanProps {
   courseId: number;
@@ -146,6 +147,7 @@ export const RevisionPlanCard: React.FC<RevisionPlanProps> = ({ courseId }) => {
                 ))}
               </div>
             )}
+            <LectureSources sources={item.sources} />
             <button
               onClick={() => handleMakeGame(item.concept_node_id)}
               disabled={generatingFor === item.concept_node_id}

@@ -15,6 +15,10 @@ import {
   ChevronRight,
   ClipboardList,
   Video,
+  FileText,
+  Zap,
+  BookOpen,
+  EyeOff,
   RefreshCw,
   Clock,
 } from 'lucide-react';
@@ -79,6 +83,27 @@ const EVENT_STYLES: Record<CalendarEventItem['type'], { className: string; Icon:
     Icon: Video,
     label: 'Meeting',
   },
+  exam: {
+    className: 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20',
+    Icon: FileText,
+    label: 'Exam',
+  },
+  live_quiz: {
+    className: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20',
+    Icon: Zap,
+    label: 'Live quiz',
+  },
+  schedule_topic: {
+    className: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20',
+    Icon: BookOpen,
+    label: 'Topic',
+  },
+};
+
+// "10:00 AM" or "10:00 AM – 12:00 PM" when the event has an end time on the same day.
+const timeRange = (ev: CalendarEventItem) => {
+  const fmt = (iso: string) => parseUtc(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return ev.end_date && ev.type !== 'live_quiz' ? `${fmt(ev.date)} – ${fmt(ev.end_date)}` : fmt(ev.date);
 };
 
 /** Page component: owns the visible month, loaded events and selected day. */
@@ -145,7 +170,7 @@ const CalendarPage: React.FC = () => {
           <div>
             <h1 className="text-2xl font-bold text-text-primary">Calendar</h1>
             <p className="text-text-secondary mt-1 text-sm">
-              Assignment due dates and scheduled meetings across all your courses.
+              Assignment due dates, meetings, exams, live quizzes and weekly topics across all your courses.
             </p>
           </div>
         </div>
@@ -191,6 +216,15 @@ const CalendarPage: React.FC = () => {
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-secondary inline-block" /> Meeting
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block" /> Exam
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" /> Live quiz
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Topic
             </span>
           </div>
 
@@ -246,9 +280,9 @@ const CalendarPage: React.FC = () => {
                               key={`${ev.type}-${ev.id}`}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                navigate(`/course/${ev.course_id}`);
+                                navigate(ev.link || `/course/${ev.course_id}`);
                               }}
-                              title={ev.title}
+                              title={`${style.label}: ${ev.title}`}
                               className={`flex items-center gap-0.5 px-1 py-px rounded border text-[9px] font-semibold truncate ${style.className}`}
                             >
                               <Icon className="w-2 h-2 shrink-0" />
@@ -286,7 +320,7 @@ const CalendarPage: React.FC = () => {
                   return (
                     <div
                       key={`${ev.type}-${ev.id}`}
-                      onClick={() => navigate(`/course/${ev.course_id}`)}
+                      onClick={() => navigate(ev.link || `/course/${ev.course_id}`)}
                       className="flex items-center justify-between gap-3 border border-border rounded-xl p-3.5 hover:bg-background hover:border-primary/30 cursor-pointer transition-all"
                     >
                       <div className="flex items-center gap-3 min-w-0">
@@ -297,13 +331,22 @@ const CalendarPage: React.FC = () => {
                           <p className="text-sm font-bold text-text-primary truncate">{ev.title}</p>
                           <p className="text-xs text-text-muted truncate">
                             {style.label} &middot; {ev.course_name}
+                            {ev.status && ev.type === 'exam' && <> &middot; {ev.status}</>}
                           </p>
+                          {ev.topics && ev.topics.length > 0 && (
+                            <p className="text-[11px] text-text-muted truncate">{ev.topics.join(', ')}</p>
+                          )}
+                          {ev.visible_to_students === false && (
+                            <p className="text-[11px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                              <EyeOff className="w-3 h-3" /> Hidden from students until published
+                            </p>
+                          )}
                         </div>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
                         <span className="text-xs text-text-muted flex items-center gap-1">
                           <Clock className="w-3.5 h-3.5" />
-                          {parseUtc(ev.date).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                          {timeRange(ev)}
                         </span>
                         {ev.points !== null && (
                           <span className="text-xs font-bold text-text-muted">{ev.points} pts</span>
@@ -320,7 +363,7 @@ const CalendarPage: React.FC = () => {
         {!loading && events.length === 0 && !error && (
           <div className="text-center py-8 text-text-muted text-sm border-2 border-dashed border-border rounded-xl">
             <EmptyStateIllustration className="w-28 h-28 mx-auto mb-2" />
-            No assignments or meetings scheduled yet.
+            Nothing scheduled yet.
           </div>
         )}
       </div>

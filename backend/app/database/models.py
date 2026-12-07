@@ -525,8 +525,13 @@ class AssignmentSubmission(Base):
     id = Column(Integer, primary_key=True, index=True)
     assignment_id = Column(Integer, ForeignKey("assignments.id"), nullable=False, index=True)
     student_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
-    file_url = Column(String, nullable=False)
-    file_filename = Column(String, nullable=False)
+    # A submission is EITHER an uploaded file (file_url/file_filename) OR typed text
+    # (text_body) - never both, so the file columns are nullable.
+    file_url = Column(String, nullable=True)
+    file_filename = Column(String, nullable=True)
+    # The student's typed answer (Google-Classroom-style text box). When set, this IS the
+    # submission body: grading, similarity and mastery evidence read it directly.
+    text_body = Column(Text, nullable=True)
     submitted_at = Column(DateTime, server_default=func.now())
     is_late = Column(Boolean, default=False, nullable=False)
     # Left nullable for the (separate) Assignment Evaluation module to populate.
@@ -1047,6 +1052,10 @@ class Exam(Base):
     # after submitting. Off for a real assessment, on for practice.
     show_answers_after = Column(Boolean, nullable=False, default=True)
 
+    # Optional availability window shown on the calendar and used for reminders.
+    # Informational for now: attempts are still gated by status, not by these times.
+    opens_at = Column(DateTime, nullable=True)
+    closes_at = Column(DateTime, nullable=True)
     status = Column(String, nullable=False, default="Draft")  # "Draft" | "Published" | "Closed"
     created_by_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     created_at = Column(DateTime, server_default=func.now())
@@ -1686,3 +1695,65 @@ class GraphBuildJobChapter(Base):
     id = Column(Integer, primary_key=True, index=True)
     job_id = Column(Integer, ForeignKey("graph_build_jobs.id"), nullable=False, index=True)
     chapter_id = Column(Integer, ForeignKey("outline_chapters.id"), nullable=False, index=True)
+
+
+class LectureNote(Base):
+    """AI-drafted lecture notes for ONE schedule topic (teacher automation pipeline).
+
+    Same review gate as GeneratedContent: created as "PendingReview" and invisible to
+    students until a teacher approves it. content_json shape:
+    {"key_points": [str], "clo_codes": [str], "activity": {"title", "description",
+    "duration_minutes"}, "questions": [str]}  (5-8 questions to ask students).
+    """
+    __tablename__ = "lecture_notes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    course_id = Column(Integer, ForeignKey("courses.id"), nullable=False, index=True)
+    topic_name = Column(String, nullable=False, index=True)
+    week_label = Column(String, nullable=True)
+    title = Column(String, nullable=False)
+    content_json = Column(Text, nullable=False)
+    grounded_excerpts = Column(Integer, nullable=False, default=0)
+    generated_by_ai = Column(Boolean, nullable=False, default=True)
+    status = Column(String, nullable=False, default="PendingReview")  # "PendingReview" | "Approved" | "Rejected"
+    created_by_teacher_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
+    reviewed_by_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class CourseAutomationSettings(Base):
+    """Per-course teacher-automation preferences (one row per course, created lazily).
+
+    content_types_json is a list drawn from "study_guide", "quiz", "lecture_notes".
+    days_ahead = how many days beyond today the daily job also prepares material for.
+    """
+    __tablename__ = "course_automation_settings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    course_id = Column(Integer, ForeignKey("courses.id"), nullable=False, unique=True, index=True)
+    auto_generate = Column(Boolean, nullable=False, default=True)
+    content_types_json = Column(Text, nullable=False, default='["study_guide", "lecture_notes"]')
+    days_ahead = Column(Integer, nullable=False, default=0)
+    last_run_at = Column(DateTime, nullable=True)
+    last_run_summary_json = Column(Text, nullable=True)
+
+
+class ReminderSent(Base):
+    """De-duplication log for upcoming-event reminders: one row per (user, event,
+    window, event time). The unique constraint is what guarantees a reminder is sent
+    once even if two server processes run the reminder pass at the same moment; the
+    event time is part of the key so a rescheduled event reminds again."""
+    __tablename__ = "reminders_sent"
+    __table_args__ = (
+        UniqueConstraint("user_id", "kind", "ref_id", "window", "event_at", name="uq_reminder_sent"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    kind = Column(String, nullable=False)       # "meeting" | "exam" | "assignment"
+    ref_id = Column(Integer, nullable=False)
+    window = Column(String, nullable=False)     # "24h" | "1h"
+    event_at = Column(DateTime, nullable=False)
+    sent_at = Column(DateTime, server_default=func.now())

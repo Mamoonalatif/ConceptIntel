@@ -13,6 +13,8 @@ class ExamSettings(BaseModel):
     max_attempts: int = 1           # 0 = unlimited
     pass_mark: float = 50.0
     show_answers_after: bool = True
+    opens_at: Optional[datetime] = None
+    closes_at: Optional[datetime] = None
 
     @field_validator("time_limit_seconds")
     @classmethod
@@ -67,6 +69,8 @@ class ExamUpdate(BaseModel):
     max_attempts: Optional[int] = None
     pass_mark: Optional[float] = None
     show_answers_after: Optional[bool] = None
+    opens_at: Optional[datetime] = None
+    closes_at: Optional[datetime] = None
     status: Optional[str] = None
 
 
@@ -88,6 +92,8 @@ class ExamOut(BaseModel):
     max_attempts: int
     pass_mark: float
     show_answers_after: bool
+    opens_at: Optional[datetime] = None
+    closes_at: Optional[datetime] = None
     status: str
     created_at: datetime
 
@@ -136,6 +142,8 @@ class ExamResultOut(BaseModel):
     pass_mark: float
     late: bool = False
     per_question: List[dict] = []
+    # Per-concept result with, for weak concepts, the lecture to revisit.
+    concept_feedback: List[dict] = []
 
 
 class ExamAttemptSummary(BaseModel):

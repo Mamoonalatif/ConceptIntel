@@ -14,10 +14,11 @@ from app.database.connection import get_db, SessionLocal
 import json
 from app.database.models import (
     Assignment, AssignmentSubmission, Course, User, Rubric, RubricCriterion, RubricLevel,
-    CLO, CLOAttainment, CLOAttainmentEvidence,
+    CLO, CLOAttainment, CLOAttainmentEvidence, Enrollment,
 )
 from app.assignments.schemas import (
     AssignmentResponse, AssignmentUpdate, SubmissionSummary, SubmissionResponse, ManualGradeUpdate,
+    ReassignRequest, RosterEntry,
     RubricSaveRequest, RubricOut, RubricCriterionOut, RubricLevelOut, GradeApproveRequest, MisconceptionGroupOut,
 )
 from app.auth.routes import get_current_user, get_current_teacher, get_current_student
@@ -36,6 +37,7 @@ router = APIRouter(prefix="/courses", tags=["Assignments"])
 
 SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".doc", ".pptx", ".ppt", ".txt", ".zip", ".jpg", ".jpeg", ".png"}
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
+MAX_TEXT_SUBMISSION_CHARS = 50_000  # typed answers; ~10k words is plenty for any assignment
 # How long a grading lock is honored before being treated as abandoned (e.g. the
 # process crashed mid-grade) rather than wedging the submission un-gradeable
 # forever. Generous relative to grading_service's own worst case (3 attempts x
@@ -116,15 +118,89 @@ def _student_facing_submission(sub: AssignmentSubmission) -> SubmissionSummary:
     entire point of the review gate."""
     is_approved = sub.grade_status == "Approved"
     return SubmissionSummary(
-        id=sub.id, file_filename=sub.file_filename, submitted_at=sub.submitted_at, is_late=sub.is_late,
+        id=sub.id, file_filename=sub.file_filename, text_body=sub.text_body, submitted_at=sub.submitted_at, is_late=sub.is_late,
         grade=sub.grade if is_approved else None,
         feedback=sub.feedback if is_approved else None,
         grade_status=sub.grade_status,
         misconceptions=(json.loads(sub.misconceptions_json) if (is_approved and sub.misconceptions_json) else None),
+        rubric_scores=(json.loads(sub.rubric_scores_json) if (is_approved and sub.rubric_scores_json) else None),
+        concept_feedback=_concept_feedback(sub) if is_approved else None,
     )
 
 
-def _to_response(a: Assignment, current_user: User, is_oversight: bool) -> AssignmentResponse:
+def _concept_feedback(sub: AssignmentSubmission) -> list[dict]:
+    """Per-concept result of THIS submission, for the student's feedback panel.
+
+    Built from the MasteryEvidence rows written when the grade was approved. Each concept
+    is flagged `weak` against the same threshold the revision plan uses, and carries the
+    teacher-approved study material for it so the panel can say what to revise. Weakest
+    first, so the 'work on this' concepts lead."""
+    from sqlalchemy.orm import object_session
+    from app.database.models import MasteryEvidence, GeneratedContent
+    from app.adaptive_engine.service import WEAK_MASTERY_THRESHOLD
+
+    db = object_session(sub)
+    if db is None:
+        return []
+    rows = db.query(MasteryEvidence).filter(
+        MasteryEvidence.source_type == "assignment", MasteryEvidence.source_id == sub.id,
+    ).all()
+    if not rows:
+        return []
+    ids = {r.concept_node_id for r in rows}
+    course_id = rows[0].course_id
+    materials: dict[str, list[dict]] = {}
+    for item in db.query(GeneratedContent).filter(
+        GeneratedContent.course_id == course_id,
+        GeneratedContent.status == "Approved",
+        GeneratedContent.concept_node_id.in_(ids),
+    ).all():
+        materials.setdefault(item.concept_node_id, []).append(
+            {"content_id": item.id, "content_type": item.content_type, "title": item.title}
+        )
+    # Where the course's uploaded lectures cover each WEAK concept ("Review in lecture: ...").
+    sources: dict[str, list[dict]] = {}
+    try:
+        from app.rag.sources import find_concept_sources
+        course = db.query(Course).filter(Course.id == course_id).first()
+        weak_pairs = [(r.concept_node_id, r.concept_name) for r in rows if r.score < WEAK_MASTERY_THRESHOLD]
+        if course and weak_pairs:
+            sources = find_concept_sources(db, course, weak_pairs)
+    except Exception:
+        sources = {}
+    out = [
+        {
+            "concept_node_id": r.concept_node_id, "concept_name": r.concept_name,
+            "score": round(r.score), "weak": r.score < WEAK_MASTERY_THRESHOLD,
+            "materials": materials.get(r.concept_node_id, []),
+            "sources": sources.get(r.concept_node_id, []),
+        }
+        for r in rows
+    ]
+    out.sort(key=lambda c: c["score"])
+    return out
+
+
+def _is_past_due(assignment: Assignment) -> bool:
+    return bool(assignment.due_date and datetime.utcnow() > assignment.due_date)
+
+
+def _submission_status(sub: Optional[AssignmentSubmission], assignment: Assignment) -> str:
+    """Missing / Assigned (nothing handed in yet, after/before the deadline) or
+    Submitted / Late / Graded. Graded means the grade was approved and returned."""
+    if sub is None:
+        return "Missing" if _is_past_due(assignment) else "Assigned"
+    if sub.grade_status == "Approved":
+        return "Graded"
+    return "Late" if sub.is_late else "Submitted"
+
+
+def _active_student_ids(db: Session, course_id: int) -> list[int]:
+    return [e.student_id for e in db.query(Enrollment).filter(
+        Enrollment.course_id == course_id, Enrollment.status == "Active").all()]
+
+
+def _to_response(a: Assignment, current_user: User, is_oversight: bool, db: Optional[Session] = None) -> AssignmentResponse:
     """Build AssignmentResponse; students get their own submission, staff get the submission count."""
     my_submission = None
     submission_count = None
@@ -133,8 +209,19 @@ def _to_response(a: Assignment, current_user: User, is_oversight: bool) -> Assig
         sub = next((s for s in a.submissions if s.student_id == current_user.id), None)
         if sub:
             my_submission = _student_facing_submission(sub)
+    counts: dict = {}
     if is_oversight or a.teacher_id == current_user.id:
         submission_count = len(a.submissions)
+        if db is not None:
+            enrolled = set(_active_student_ids(db, a.course_id))
+            submitted_ids = {s.student_id for s in a.submissions}
+            counts = dict(
+                enrolled_count=len(enrolled),
+                missing_count=len(enrolled - submitted_ids) if _is_past_due(a) else 0,
+                late_count=sum(1 for s in a.submissions if s.is_late),
+                to_review_count=sum(1 for s in a.submissions if s.grade_status != "Approved"),
+                graded_count=sum(1 for s in a.submissions if s.grade_status == "Approved"),
+            )
 
     return AssignmentResponse(
         id=a.id, course_id=a.course_id, teacher_id=a.teacher_id,
@@ -142,7 +229,8 @@ def _to_response(a: Assignment, current_user: User, is_oversight: bool) -> Assig
         title=a.title, description=a.description, due_date=a.due_date, points=a.points,
         attachment_filename=a.attachment_filename,
         created_at=a.created_at, updated_at=a.updated_at,
-        my_submission=my_submission, submission_count=submission_count,
+        concept_node_id=a.concept_node_id, concept_name=a.concept_name,
+        my_submission=my_submission, submission_count=submission_count, **counts,
     )
 
 
@@ -163,7 +251,7 @@ def list_assignments(
         .order_by(Assignment.due_date.is_(None), Assignment.due_date.asc(), Assignment.created_at.desc())
         .all()
     )
-    return [_to_response(a, current_user, is_oversight) for a in assignments]
+    return [_to_response(a, current_user, is_oversight, db) for a in assignments]
 
 
 @router.post("/{course_id}/assignments", response_model=AssignmentResponse, status_code=status.HTTP_201_CREATED)
@@ -173,6 +261,8 @@ def create_assignment(
     description: Optional[str] = Form(None),
     due_date: Optional[datetime] = Form(None),
     points: Optional[int] = Form(None),
+    concept_node_id: Optional[str] = Form(None),
+    concept_name: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db),
     current_teacher: User = Depends(get_current_teacher),
@@ -192,6 +282,7 @@ def create_assignment(
     assignment = Assignment(
         course_id=course_id, teacher_id=current_teacher.id, title=title, description=description,
         due_date=due_date, points=points, attachment_url=attachment_url, attachment_filename=attachment_filename,
+        concept_node_id=concept_node_id or None, concept_name=concept_name or None,
     )
     db.add(assignment)
     db.commit()
@@ -208,7 +299,7 @@ def create_assignment(
     # lands a moment later.
     threading.Thread(target=_notify_assignment_posted_background, args=(course_id, assignment.id), daemon=True).start()
 
-    return _to_response(assignment, current_teacher, is_oversight=True)
+    return _to_response(assignment, current_teacher, is_oversight=True, db=db)
 
 
 def _get_owned_assignment(db: Session, course_id: int, assignment_id: int, teacher_id: int) -> Assignment:
@@ -241,12 +332,115 @@ def update_assignment(
         assignment.description = payload.description
     if payload.due_date is not None:
         assignment.due_date = payload.due_date
+    elif payload.clear_due_date:
+        assignment.due_date = None
     if payload.points is not None:
         assignment.points = payload.points
+    if payload.concept_node_id is not None:
+        # An empty string unlinks the concept.
+        assignment.concept_node_id = payload.concept_node_id or None
+        assignment.concept_name = (payload.concept_name or None) if payload.concept_node_id else None
     assignment.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(assignment)
-    return _to_response(assignment, current_teacher, is_oversight=True)
+    return _to_response(assignment, current_teacher, is_oversight=True, db=db)
+
+
+@router.post("/{course_id}/assignments/{assignment_id}/attachment", response_model=AssignmentResponse)
+def replace_assignment_attachment(
+    course_id: int,
+    assignment_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_teacher: User = Depends(get_current_teacher),
+):
+    """Teacher attaches (or swaps) the assignment's reference file after posting."""
+    assignment = _get_owned_assignment(db, course_id, assignment_id, current_teacher.id)
+    content, extension, safe_filename = _read_and_validate_upload(file)
+    new_url = store_file(content, safe_filename, extension, f"assignments/{course_id}")
+    if assignment.attachment_url:
+        try:
+            delete_stored_file(assignment.attachment_url)
+        except Exception as e:
+            print(f"Warning: failed to delete old assignment attachment: {str(e)}")
+    assignment.attachment_url = new_url
+    assignment.attachment_filename = safe_filename
+    assignment.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(assignment)
+    return _to_response(assignment, current_teacher, is_oversight=True, db=db)
+
+
+@router.post("/{course_id}/assignments/{assignment_id}/reassign", response_model=AssignmentResponse)
+def reassign_assignment(
+    course_id: int,
+    assignment_id: int,
+    payload: ReassignRequest,
+    db: Session = Depends(get_db),
+    current_teacher: User = Depends(get_current_teacher),
+):
+    """Teacher reassigns: sets a new deadline and, for the students named in
+    reopen_student_ids, takes their returned work back to "Ungraded" so they can
+    revise and resubmit before the new deadline. Mastery evidence from an earlier
+    approval is kept (it was a true record at the time); a later approval adds new
+    evidence rather than replacing it. Students are notified."""
+    course = _get_course_or_404(db, course_id)
+    assignment = _get_owned_assignment(db, course_id, assignment_id, current_teacher.id)
+    assignment.due_date = payload.due_date
+    assignment.updated_at = datetime.utcnow()
+
+    reopen = set(payload.reopen_student_ids)
+    for s in assignment.submissions:
+        if s.student_id in reopen:
+            s.grade = None
+            s.feedback = None
+            s.rubric_scores_json = None
+            s.pending_result_json = None
+            s.misconceptions_json = None
+            s.grade_status = "Ungraded"
+            # Back inside the new window, so it is no longer late unless the date is already past.
+            s.is_late = _is_past_due(assignment)
+    db.commit()
+    db.refresh(assignment)
+
+    try:
+        due_str = payload.due_date.strftime('%b %d, %Y %I:%M %p')
+        notify_course_students(
+            db, course_id, NotificationType.ASSIGNMENT_POSTED,
+            title=f"Reassigned: {assignment.title}",
+            message=f"New deadline {due_str} in {course.name}.",
+            link=f"/course/{course_id}",
+        )
+    except Exception as e:
+        print(f"Warning: failed to notify students of reassignment: {str(e)}")
+    return _to_response(assignment, current_teacher, is_oversight=True, db=db)
+
+
+@router.get("/{course_id}/assignments/{assignment_id}/roster", response_model=List[RosterEntry])
+def assignment_roster(
+    course_id: int,
+    assignment_id: int,
+    db: Session = Depends(get_db),
+    current_teacher: User = Depends(get_current_teacher),
+):
+    """Every enrolled student with their standing on this assignment (Assigned / Missing /
+    Submitted / Late / Graded) - the teacher's who-turned-it-in board. Students who
+    submitted and then dropped still appear, so no work is hidden."""
+    assignment = _get_owned_assignment(db, course_id, assignment_id, current_teacher.id)
+    by_student = {s.student_id: s for s in assignment.submissions}
+    ids = set(_active_student_ids(db, course_id)) | set(by_student)
+    users = {u.id: u for u in db.query(User).filter(User.id.in_(ids)).all()} if ids else {}
+    entries = []
+    for sid in ids:
+        u = users.get(sid)
+        sub = by_student.get(sid)
+        entries.append(RosterEntry(
+            student_id=sid, student_name=u.full_name if u else None, student_email=u.email if u else None,
+            status=_submission_status(sub, assignment),
+            submission=_submission_to_response(sub) if sub else None,
+        ))
+    entries.sort(key=lambda e: (e.student_name or "").lower())
+    return entries
 
 
 def _rubric_to_out(rubric: Rubric, db: Session) -> RubricOut:
@@ -453,6 +647,8 @@ def delete_assignment(
         except Exception as e:
             print(f"Warning: failed to delete assignment attachment: {str(e)}")
     for sub in assignment.submissions:
+        if not sub.file_url:
+            continue  # typed answer: nothing stored
         try:
             delete_stored_file(sub.file_url)
         except Exception as e:
@@ -488,11 +684,16 @@ def download_assignment_attachment(
 def submit_assignment(
     course_id: int,
     assignment_id: int,
-    file: UploadFile = File(...),
+    file: Optional[UploadFile] = File(None),
+    text: Optional[str] = Form(None),
     db: Session = Depends(get_db),
     current_student: User = Depends(get_current_student),
 ):
-    """Student uploads (or replaces) their submission, flags lateness, and notifies the teacher."""
+    """Student hands in work EITHER as an uploaded file OR as typed text (send exactly one).
+    Resubmitting replaces the previous work, allowed until the deadline and until the
+    teacher returns a grade (a reopened assignment - see reassign - allows it again).
+    The first hand-in after the deadline is accepted but flagged late. Resubmitting
+    clears any pending AI draft so the new work is graded afresh."""
     course = _get_course_or_404(db, course_id)
     assert_course_access(db, course, current_student)
 
@@ -500,41 +701,59 @@ def submit_assignment(
     if not assignment:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
 
-    content, extension, safe_filename = _read_and_validate_upload(file)
-    is_late = bool(assignment.due_date and datetime.utcnow() > assignment.due_date)
-    file_url = store_file(content, safe_filename, extension, f"assignment_submissions/{assignment_id}/{current_student.id}")
+    has_file = file is not None and bool(file.filename)
+    typed = (text or "").strip()
+    if has_file and typed:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Submit either a file or typed text, not both.")
+    if not has_file and not typed:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Attach a file or type your answer before submitting.")
+    if typed and len(typed) > MAX_TEXT_SUBMISSION_CHARS:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Typed answers are limited to {MAX_TEXT_SUBMISSION_CHARS} characters.")
 
     existing = (
         db.query(AssignmentSubmission)
         .filter(AssignmentSubmission.assignment_id == assignment_id, AssignmentSubmission.student_id == current_student.id)
         .first()
     )
+    is_past_due = _is_past_due(assignment)
+    if existing and existing.grade_status == "Approved":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This work has already been graded and returned.")
+    if existing and is_past_due:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The deadline has passed, so you can no longer change your submission.")
+
+    file_url = file_filename = None
+    if has_file:
+        content, extension, file_filename = _read_and_validate_upload(file)
+        file_url = store_file(content, file_filename, extension, f"assignment_submissions/{assignment_id}/{current_student.id}")
+
     if existing:
-        try:
-            delete_stored_file(existing.file_url)
-        except Exception as e:
-            print(f"Warning: failed to delete previous submission file: {str(e)}")
-        existing.file_url = file_url
-        existing.file_filename = safe_filename
-        existing.submitted_at = datetime.utcnow()
-        existing.is_late = is_late
+        if existing.file_url:
+            try:
+                delete_stored_file(existing.file_url)
+            except Exception as e:
+                print(f"Warning: failed to delete previous submission file: {str(e)}")
         submission = existing
     else:
-        submission = AssignmentSubmission(
-            assignment_id=assignment_id, student_id=current_student.id,
-            file_url=file_url, file_filename=safe_filename, is_late=is_late,
-        )
+        submission = AssignmentSubmission(assignment_id=assignment_id, student_id=current_student.id)
         db.add(submission)
 
-    db.commit()
-    db.refresh(submission)
-
-    # A replaced file invalidates the cached text and the old similarity report.
+    submission.file_url = file_url
+    submission.file_filename = file_filename
+    submission.text_body = typed or None
+    submission.submitted_at = datetime.utcnow()
+    submission.is_late = is_past_due
+    # New work invalidates the cached text, old similarity report and any ungraded AI draft.
     submission.extracted_text = None
     submission.similarity_json = None
+    submission.grade = None
+    submission.feedback = None
+    submission.rubric_scores_json = None
+    submission.pending_result_json = None
+    submission.grade_status = "Ungraded"
     db.commit()
+    db.refresh(submission)
     # Similar-assignment check runs in the background (text extraction can be slow)
-    # so the student's upload returns immediately; the teacher sees the result later.
+    # so the student's hand-in returns immediately; the teacher sees the result later.
     threading.Thread(target=similarity_service.refresh_similarity_background, args=(assignment_id,), daemon=True).start()
 
     try:
@@ -547,7 +766,7 @@ def submit_assignment(
     except Exception as e:
         print(f"Warning: failed to notify teacher of submission: {str(e)}")
 
-    return submission
+    return _student_facing_submission(submission)
 
 
 @router.get("/{course_id}/assignments/{assignment_id}/submissions", response_model=List[SubmissionResponse])
@@ -579,6 +798,11 @@ def download_submission(
     if not submission:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
 
+    if not submission.file_url:  # typed answer: serve it as a text file
+        return Response(
+            content=(submission.text_body or "").encode("utf-8"), media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="typed-answer.txt"'},
+        )
     content = download_stored_file(submission.file_url)
     content_type = get_content_type(Path(submission.file_filename).suffix)
     return Response(
@@ -641,7 +865,7 @@ def _submission_to_response(s: AssignmentSubmission) -> SubmissionResponse:
         id=s.id, assignment_id=s.assignment_id, student_id=s.student_id,
         student_name=s.student.full_name if s.student else None,
         student_email=s.student.email if s.student else None,
-        file_filename=s.file_filename, submitted_at=s.submitted_at, is_late=s.is_late,
+        file_filename=s.file_filename, text_body=s.text_body, submitted_at=s.submitted_at, is_late=s.is_late,
         grade=s.grade, feedback=s.feedback,
         rubric_scores=json.loads(s.rubric_scores_json) if s.rubric_scores_json else None,
         grade_status=s.grade_status,
@@ -722,14 +946,13 @@ def grade_submission(
         )
 
     try:
-        file_bytes = download_stored_file(submission.file_url)
-        extension = Path(submission.file_filename).suffix
         try:
-            submission_text = grading_service._extract_submission_text(file_bytes, extension)
+            # Typed answers are used as-is; uploaded files are downloaded and extracted.
+            submission_text = grading_service.get_submission_text(submission)
         except Exception as e:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Could not extract text from this submission ({submission.file_filename}): {str(e)}",
+                detail=f"Could not extract text from this submission ({submission.file_filename or 'typed answer'}): {str(e)}",
             )
 
         concepts: list[dict] = []
@@ -934,6 +1157,10 @@ def approve_grade(
                 student_id=submission.student_id, course_id=course_id, clo_id=crit_clo.clo_id,
                 attainment_score=pct, evidence_count=1,
             ))
+            # Flush now: several criteria can map to the same CLO, and without this
+            # the next iteration's query can't see the pending row and inserts a
+            # duplicate (UniqueViolation on uq_student_course_clo_attainment -> 500).
+            db.flush()
         else:
             attainment.attainment_score = (
                 (attainment.attainment_score * attainment.evidence_count) + pct

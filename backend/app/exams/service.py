@@ -186,6 +186,7 @@ def grade_attempt(
     points_possible = 0.0
     per_question: List[Dict[str, Any]] = []
     concept_points: Dict[str, List[float]] = {}
+    concept_names: Dict[str, str] = {}
     clo_points: Dict[int, List[float]] = {}
 
     for s in served:
@@ -206,6 +207,8 @@ def grade_attempt(
             bucket = concept_points.setdefault(item.concept_node_id, [0.0, 0.0])
             bucket[0] += earned
             bucket[1] += weight
+            if getattr(item, "concept_name", None):
+                concept_names.setdefault(item.concept_node_id, item.concept_name)
         if item.clo_id:
             clo_bucket = clo_points.setdefault(item.clo_id, [0.0, 0.0])
             clo_bucket[0] += earned
@@ -226,7 +229,11 @@ def grade_attempt(
         per_question.append(entry)
 
     concept_scores = [
-        {"concept_node_id": node_id, "score": round((earned_pts / possible_pts) * 100, 2)}
+        {
+            "concept_node_id": node_id,
+            "concept_name": concept_names.get(node_id),
+            "score": round((earned_pts / possible_pts) * 100, 2),
+        }
         for node_id, (earned_pts, possible_pts) in concept_points.items()
         if possible_pts
     ]

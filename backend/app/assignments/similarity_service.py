@@ -70,11 +70,9 @@ def extract_and_cache_text(db: Session, submission: AssignmentSubmission) -> str
         return submission.extracted_text
     # Imported here: grading_service pulls in the OpenRouter client, which is heavy and
     # unnecessary unless text actually has to be extracted.
-    from pathlib import Path
     from app.assignments import grading_service
     try:
-        data = download_stored_file(submission.file_url)
-        text = grading_service._extract_submission_text(data, Path(submission.file_filename).suffix)
+        text = grading_service.get_submission_text(submission)
     except Exception as e:
         logger.warning("Could not extract text for submission %s: %s", submission.id, e)
         return ""

@@ -33,13 +33,15 @@ def setup_db():
         email="teacher@test.com",
         hashed_password=hash_password("password123"),
         full_name="Dr. Ashfaq",
-        role="teacher"
+        role="teacher",
+        is_verified=True
     )
     student = User(
         email="student@test.com",
         hashed_password=hash_password("password123"),
         full_name="Kashif student",
-        role="student"
+        role="student",
+        is_verified=True
     )
     db.add(teacher)
     db.add(student)
@@ -55,14 +57,14 @@ def test_register_user():
     response = client.post(
         "/api/auth/register",
         json={
-            "email": "newuser@test.com",
+            "email": "newuser.fyp.test@gmail.com",
             "password": "Pass1234!",
             "full_name": "Test User",
             "role": "student"
         }
     )
     assert response.status_code == 201
-    assert response.json()["email"] == "newuser@test.com"
+    assert response.json()["email"] == "newuser.fyp.test@gmail.com"
 
 
 def test_login_user():

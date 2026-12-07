@@ -104,6 +104,9 @@ class Settings:
     OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
     OPENROUTER_BASE_URL: str = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
     GENERATION_MODEL: str = os.getenv("GENERATION_MODEL", "moonshotai/kimi-k2")
+    # Second Gemini model (same Google key) tried when the primary is overloaded during game
+    # generation. Only used when GEMINI_DIRECT is on.
+    GAME_FALLBACK_MODELS: str = os.getenv("GAME_FALLBACK_MODELS", "gemini-3.5-flash,gemini-2.5-flash,gemini-3.1-flash-lite,gemini-flash-latest")
 
     # Simple per-user, per-calendar-day cap on token-spending "Generate" actions
     # (content generation, question-bank generation, game generation) - a backstop
@@ -205,7 +208,7 @@ class Settings:
     # Langfuse - AI/LLM call tracing (prompt, response, latency, cost). No-op if unset.
     LANGFUSE_PUBLIC_KEY: str = os.getenv("LANGFUSE_PUBLIC_KEY", "")
     LANGFUSE_SECRET_KEY: str = os.getenv("LANGFUSE_SECRET_KEY", "")
-    LANGFUSE_HOST: str = os.getenv("LANGFUSE_HOST", "https://cloud.langfuse.com")
+    LANGFUSE_HOST: str = os.getenv("LANGFUSE_HOST", "https://us.cloud.langfuse.com")
 
     # Sentry - error/crash monitoring for the backend. No-op if unset.
     SENTRY_DSN: str = os.getenv("SENTRY_DSN", "")

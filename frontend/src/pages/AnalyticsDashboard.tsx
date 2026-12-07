@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { AppShell, type NavItem } from '../components/AppShell';
 import { courseService, analyticsService, type CourseAnalytics, type MyCourseProgress, type PlatformOverview } from '../services/api';
 import { apiErrorMessage } from '../lib/apiError';
+import { LectureSources } from '../components/LectureSources';
 import { getPrimaryNavItems } from '../lib/roleNav';
 import {
   BarChart3, TrendingUp, AlertTriangle, Users, Flame, RefreshCw, Info,
@@ -389,6 +390,7 @@ const AnalyticsDashboard: React.FC = () => {
                           <div className="h-2.5 rounded-full bg-border overflow-hidden">
                             <div className={`h-full rounded-full ${rateBarClass(c.avg_mastery)}`} style={{ width: `${c.avg_mastery}%` }} />
                           </div>
+                          <LectureSources sources={c.sources} audience="teacher" />
                         </div>
                       ))}
                     </div>

@@ -138,6 +138,16 @@ def get_course_analytics(
 
         graph_stats = neo4j_service.get_graph_stats(course_id)
         heatmap = mastery_service.get_course_mastery_heatmap(db, course_id)
+        # Which lecture to revisit for the concepts the class struggles with most.
+        try:
+            from app.adaptive_engine.service import WEAK_MASTERY_THRESHOLD
+            from app.rag.sources import find_concept_sources
+            weak_rows = [h for h in heatmap if h["avg_mastery"] < WEAK_MASTERY_THRESHOLD][:10]
+            found = find_concept_sources(db, course, [(h["concept_node_id"], h["concept_name"]) for h in weak_rows])
+            for h in weak_rows:
+                h["sources"] = found.get(h["concept_node_id"], [])
+        except Exception:
+            pass
 
         return CourseAnalyticsResponse(
             course_id=course.id, course_name=course.name,

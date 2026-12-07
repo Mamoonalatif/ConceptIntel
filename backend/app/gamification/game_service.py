@@ -283,7 +283,57 @@ def validate_game_html(html: str) -> List[str]:
             "These are blocked too - use CSS gradients, inline SVG or a data: URI."
         )
 
+    # 6. The script has to actually parse. A single syntax error (the commonest is a raw
+    #    line break inside a quoted string, from an unescaped "\n" in the JSON reply) kills
+    #    every script on the page, leaving buttons that do nothing - and every check above
+    #    still passes.
+    problems.extend(_js_syntax_problems(stripped))
+
     return problems
+
+
+def _js_syntax_problems(html: str) -> List[str]:
+    """Syntax-check the page's inline scripts with `node --check` when Node is installed.
+
+    Best-effort by design: with no Node on the machine (or any tooling failure) it returns
+    nothing rather than rejecting good pages. Only parses - it never runs the game."""
+    import re as _re
+    import shutil
+    import subprocess
+    import tempfile
+    import os
+
+    node = shutil.which("node")
+    if not node:
+        return []
+    scripts = _re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, _re.S | _re.I)
+    code = "\n".join(scripts).strip()
+    if not code:
+        return []
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
+            f.write(code)
+            path = f.name
+        result = subprocess.run([node, "--check", path], capture_output=True, text=True, timeout=15)
+        if result.returncode == 0:
+            return []
+        lines = [ln for ln in (result.stderr or "").splitlines() if ln.strip()]
+        # First lines of node's report: "file:LINE", the offending source, then the error name.
+        detail = " | ".join(ln.strip() for ln in lines[:4] if "node:internal" not in ln)[:300]
+        return [
+            "The game's JavaScript has a syntax error, so no button would work: "
+            f"{detail}. Inside JS strings never put a raw line break - write \\\\n as an escape "
+            "(or use a template literal), and make sure every quote is closed."
+        ]
+    except Exception:  # noqa: BLE001 - never block a game on checker trouble
+        return []
+    finally:
+        if path:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
 
 def _build_user_prompt(
@@ -330,11 +380,21 @@ def generate_concept_game(
     last_error = None
     repair_note = ""
 
-    for attempt in range(3):
+    # Google's "high demand" 503 is per MODEL, each with its own free capacity. So on a
+    # busy-type error we rotate straight to the next free Gemini model (no extra key,
+    # no waiting) and only back off once every model in the chain has been tried.
+    chain = [(client, settings.GENERATION_MODEL, _reasoning_extra_body())] + _fallback_chain()
+    total_attempts = min(6, len(chain) + 2)
+    model_idx = 0
+
+    for attempt in range(total_attempts):
+        call_client, call_model, call_extra = chain[model_idx % len(chain)]
+        if model_idx:
+            logger.warning("Game generation for '%s' using fallback model %s.", concept_name, call_model)
         try:
             started = time.monotonic()
-            response = client.chat.completions.create(
-                model=settings.GENERATION_MODEL,
+            response = call_client.chat.completions.create(
+                model=call_model,
                 messages=[
                     {"role": "system", "content": GAME_SYSTEM_PROMPT},
                     {"role": "user", "content": base_user_content + repair_note},
@@ -350,7 +410,7 @@ def generate_concept_game(
                 # A reasoning model spends the token budget
                 # on hidden thinking and returns message.content=None, which for a
                 # 16k-token page generation is an expensive way to get nothing.
-                extra_body=_reasoning_extra_body(),
+                extra_body=call_extra,
             )
             elapsed = time.monotonic() - started
 
@@ -388,6 +448,9 @@ def generate_concept_game(
             # and a refused model are all deterministic: the next two attempts fail
             # identically, just slower, and each one still costs the user a round trip.
             # Only transient failures (timeouts, 5xx, rate limits) earn a retry.
+            if model_idx and getattr(e, "status_code", None) == 404:
+                model_idx += 1  # a retired/unknown fallback model: skip it, don't abort
+                continue
             fatal = _fatal_api_error(e)
             if fatal:
                 logger.error("Game generation aborted for '%s': %s", concept_name, fatal)
@@ -399,8 +462,34 @@ def generate_concept_game(
             # A transport/API failure says nothing about the page, so the next
             # attempt goes out with the original prompt rather than a bogus repair note.
             repair_note = ""
+            # A 503/429 means the provider is busy right now: retrying instantly just
+            # hits the same wall, so back off (3s, then 8s) before the next attempt.
+            if getattr(e, "status_code", None) in (429, 500, 502, 503, 504):
+                model_idx += 1
+                if model_idx % len(chain) == 0 and attempt < total_attempts - 1:
+                    time.sleep(8)  # whole chain was busy: wait before another lap
 
+    status = getattr(last_error, "status_code", None)
+    if status in (429, 500, 502, 503, 504):
+        raise RuntimeError(
+            "The AI service is very busy right now, so the game couldn't be generated. "
+            "Please wait a minute and try again."
+        ) from last_error
     raise RuntimeError(f"Game generation failed after 3 attempts: {last_error}")
+
+
+def _fallback_chain() -> list:
+    """[(client, model, extra_body), ...] of extra free Gemini models to try when the
+    primary is overloaded. Same key and endpoint, so nothing extra to configure."""
+    from openai import OpenAI
+    from app.content_processing.generation_service import GEMINI_OPENAI_BASE_URL
+    key = settings.GEMINI_API_KEY
+    if not settings.GEMINI_DIRECT or not key or key.startswith("your_"):
+        return []
+    names = getattr(settings, "GAME_FALLBACK_MODELS", "") or ""
+    client = OpenAI(api_key=key, base_url=GEMINI_OPENAI_BASE_URL, timeout=GAME_CALL_TIMEOUT)
+    return [(client, m.strip(), {}) for m in names.split(",")
+            if m.strip() and m.strip() != settings.GENERATION_MODEL]
 
 
 def _fatal_api_error(exc: Exception) -> Optional[str]:

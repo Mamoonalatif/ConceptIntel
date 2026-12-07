@@ -40,6 +40,8 @@ class ConceptMasteryStat(BaseModel):
     avg_mastery: float
     students_with_evidence: int
     at_risk_count: int  # students below the at-risk mastery threshold on this concept
+    # Lecture files/chapters to revisit for this concept (filled for the weakest ones only).
+    sources: List[dict] = []
 
 
 # Everything the teacher analytics dashboard shows for one course.

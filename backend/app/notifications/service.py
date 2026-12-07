@@ -47,6 +47,9 @@ NOTIFICATION_TYPE_TO_PREFERENCE_FIELD = {
     NotificationType.TEACHER_REQUEST_SUBMITTED: "system_updates",
     NotificationType.ACCOUNT_APPROVED: "system_updates",
     NotificationType.COMMENT_POSTED: "course_posts",
+    NotificationType.AUTOMATION_CONTENT_READY: "content_processing_updates",
+    NotificationType.ASSIGNMENT_REMINDER: "assignment_updates",
+    NotificationType.EVENT_REMINDER: "course_posts",
 }
 
 

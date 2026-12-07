@@ -48,6 +48,7 @@ from app.practice.routes import router as practice_router
 from app.live.routes import router as live_router
 from app.adaptive_engine.routes import router as adaptive_engine_router
 from app.outcomes.routes import router as outcomes_router
+from app.automation.routes import router as automation_router
 
 logger = logging.getLogger("conceptintel")
 
@@ -124,8 +125,15 @@ try:
                 "UPDATE assignment_submissions SET grade_status = 'Approved' "
                 "WHERE grade IS NOT NULL AND grade_status = 'Ungraded'"
             ))
-        for _col in ("extracted_text", "similarity_json", "misconceptions_json"):
+        # Exam availability window (calendar + reminders); same idempotent pattern.
+        conn.execute(text("ALTER TABLE exams ADD COLUMN IF NOT EXISTS opens_at TIMESTAMP"))
+        conn.execute(text("ALTER TABLE exams ADD COLUMN IF NOT EXISTS closes_at TIMESTAMP"))
+        for _col in ("extracted_text", "similarity_json", "misconceptions_json", "text_body"):
             conn.execute(text(f"ALTER TABLE assignment_submissions ADD COLUMN IF NOT EXISTS {_col} TEXT"))
+        # Typed-text submissions have no file, so the file columns must accept NULL
+        # (idempotent: dropping NOT NULL on an already-nullable column is a no-op).
+        conn.execute(text("ALTER TABLE assignment_submissions ALTER COLUMN file_url DROP NOT NULL"))
+        conn.execute(text("ALTER TABLE assignment_submissions ALTER COLUMN file_filename DROP NOT NULL"))
     # create_all() also never adds indexes to a table that already exists, so an
     # existing database would keep running foreign-key lookups (enrollments by
     # student/course, courses by teacher, ...) as full table scans. One query lists
@@ -292,6 +300,7 @@ app.include_router(practice_router, prefix="/api")
 app.include_router(live_router, prefix="/api")
 app.include_router(adaptive_engine_router, prefix="/api")
 app.include_router(outcomes_router, prefix="/api")
+app.include_router(automation_router, prefix="/api")
 
 
 def _keep_db_pool_warm():
@@ -334,6 +343,26 @@ def _start_db_keepalive() -> None:
     # own docstring (app/auth/routes.py) for why this also needs to happen at boot
     # rather than on the first real Google sign-in.
     threading.Thread(target=_prewarm_google_certs_cache, daemon=True).start()
+    threading.Thread(target=_prewarm_local_embedding_model, daemon=True).start()
+    # Daily teacher-automation job (idempotent, advisory-locked; see app/automation/scheduler.py).
+    from app.automation import scheduler as _automation_scheduler
+    _automation_scheduler.start()
+    # Upcoming-event reminders (24h / 1h). start_reminder_loop guards against a second
+    # start in the same process; the DB unique key guards against other processes.
+    from app.notifications.reminders import start_reminder_loop
+    start_reminder_loop()
+
+
+def _prewarm_local_embedding_model() -> None:
+    """Load the local embedding model at boot. Its first use downloads/loads the
+    model, which takes longer than the frontend's request timeout - so without this
+    the first Content Search after every restart is cancelled before it returns."""
+    try:
+        from app.rag import embeddings
+        if embeddings._is_local():
+            embeddings._get_local_model()
+    except Exception as e:
+        logger.warning(f"Embedding model prewarm failed: {e}")
 
 
 @app.get("/")
