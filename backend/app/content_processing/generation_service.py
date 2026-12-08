@@ -377,7 +377,7 @@ def _throttle_for_free_tier() -> None:
         return
     global _last_gemini_call_at
     with _last_gemini_call_lock:
-        wait = _GEMINI_FREE_TIER_MIN_INTERVAL_SECONDS - (time.monotonic() - _last_gemini_call_at)
+        wait = settings.GEMINI_MIN_INTERVAL_SECONDS - (time.monotonic() - _last_gemini_call_at)
         if wait > 0:
             time.sleep(wait)
         _last_gemini_call_at = time.monotonic()

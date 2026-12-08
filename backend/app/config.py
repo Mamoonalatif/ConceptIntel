@@ -106,6 +106,10 @@ class Settings:
     GENERATION_MODEL: str = os.getenv("GENERATION_MODEL", "moonshotai/kimi-k2")
     # Second Gemini model (same Google key) tried when the primary is overloaded during game
     # generation. Only used when GEMINI_DIRECT is on.
+    # Minimum seconds between Gemini calls. 4.5 keeps a FREE-tier key under its 15 requests/minute
+    # cap; with billing enabled on the Google project set GEMINI_MIN_INTERVAL_SECONDS=0 in .env
+    # and generation runs without the forced pause between calls.
+    GEMINI_MIN_INTERVAL_SECONDS: float = float(os.getenv("GEMINI_MIN_INTERVAL_SECONDS", "4.5"))
     GAME_FALLBACK_MODELS: str = os.getenv("GAME_FALLBACK_MODELS", "gemini-3.5-flash,gemini-3-flash-preview,gemini-2.5-flash,gemini-3.6-flash,gemini-3.7-flash,gemini-3.8-flash,gemini-flash-latest,gemini-3.1-flash-lite")
 
     # Simple per-user, per-calendar-day cap on token-spending "Generate" actions
