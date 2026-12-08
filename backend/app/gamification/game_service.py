@@ -113,15 +113,39 @@ A page that depends on one will render broken and be rejected. Therefore:
 - If you want graphics, DRAW them: inline <svg>, a <canvas>, CSS shapes and
   gradients, or emoji. Inline `data:` URIs are the only URI form permitted.
 
-THE GAME MUST ACTUALLY TEACH THE CONCEPT
-This is a learning tool, not a reskinned quiz with a timer. The interaction itself
-should carry the idea: if the concept is a process, make the player order or run
-its steps; if it is a classification, make them sort things; if it is a
-relationship between quantities, make them manipulate one and observe the other.
-Choose whatever mechanic genuinely fits this specific concept - matching, sorting,
-building, simulation, tower defence, a guided puzzle, a dungeon of questions.
-Reward correct reasoning with a short explanation of WHY it was correct, not just
-a tick. Every question and every piece of feedback must be factually correct.
+THE GAME MUST ACTUALLY TEACH THE CONCEPT - THROUGH A STORY
+This is a learning tool, not a reskinned quiz. The interaction itself must carry the
+idea, and the whole game is wrapped in a short, charming STORY so the concept sticks.
+
+1. STORY + CHARACTERS (mandatory). Invent a small cast - a hero the player controls or
+   helps, plus a helper/mentor or a quirky antagonist - drawn with inline SVG, CSS
+   shapes or big emoji (e.g. a robot, an explorer, a baker, a space cadet). Give them
+   names and a one-line goal that makes the concept necessary ("Help Bit the robot
+   pack variables into memory boxes before the power runs out"). The characters speak
+   in speech bubbles, react to right and wrong answers (cheer, wobble, worry), and the
+   story visibly progresses across 3-5 short scenes or levels, ending with a payoff
+   scene. Never open with a dry textbook paragraph.
+2. ANIMATION (mandatory). Use CSS keyframes/transitions, requestAnimationFrame or
+   canvas: characters bob or walk, items slide into place, correct answers sparkle,
+   wrong ones shake, progress bars fill, scenes transition. The page must feel alive.
+3. THE MECHANIC MUST FIT THE CONCEPT - different concepts get different games. Pick
+   by what the concept IS, and do NOT default to multiple choice:
+   - a PROCESS / algorithm / lifecycle -> order or run the steps (conveyor belt,
+     assembly line, step-through machine the player operates);
+   - a CLASSIFICATION / definitions -> drag or tap items into bins, sorting sprints;
+   - a RELATIONSHIP between quantities / formula -> a live simulation with sliders or
+     buttons where the player changes one value and watches another respond;
+   - a STRUCTURE (list, tree, graph, memory, network) -> build or traverse it visually;
+   - CODE or syntax -> fix the bug, assemble the line from tokens, predict the output;
+   - COMPARISONS / trade-offs -> a shop, courtroom or arena where the player must
+     justify a choice;
+   - a MISCONCEPTION-heavy topic -> spot-the-mistake or myth-busting.
+   At most ONE short round per game may be multiple-choice; the rest must be hands-on.
+4. TEACH, DON'T JUST TEST. Before a level, show a 1-2 sentence in-story hint from the
+   mentor; after each action explain WHY it was right or wrong in plain words, in
+   character. Every question and every piece of feedback must be factually correct.
+5. NEVER say or imply the text came from "your course material", an "AI", or that
+   anything was "generated". The story simply is the game. No meta commentary.
 
 REQUIRED BEHAVIOUR
 - Playable with mouse AND touch AND keyboard. Every interactive element must be
@@ -136,7 +160,8 @@ REQUIRED BEHAVIOUR
   foreground text by default, generous spacing, rounded corners, smooth CSS
   transitions. It should look like a designed product, not a debug page.
 - Finite and finishable - it must reach a clear end state with a final summary of
-  what the player got right and wrong.
+  what the player got right and wrong. Keep the whole file compact (aim well under
+  600 lines) so it is never cut off: reuse small helper functions, keep CSS tight.
 
 REPORTING THE SCORE BACK - MANDATORY
 When the game ends, call EXACTLY this, once:
@@ -153,7 +178,7 @@ RESPOND WITH JSON ONLY, in exactly this shape:
 
 - "title": a short, appealing name for the game (under 60 characters).
 - "game_kind": your own lowercase-hyphenated label for the mechanic you chose,
-  e.g. "matching", "sorting", "step-sequencer", "simulation", "quiz-runner".
+  e.g. "story-sorting", "conveyor-sequencer", "live-simulation", "bug-hunt", "arena-debate".
 - "html": the ENTIRE document as a single JSON string. It must be valid JSON, so
   escape every double quote and newline correctly. Do not wrap it in markdown
   code fences. Do not truncate it."""
@@ -162,8 +187,10 @@ RESPOND WITH JSON ONLY, in exactly this shape:
 GAME_USER_PROMPT = """Concept: {concept_name}
 {description_block}{difficulty_block}{context_block}
 
-Design and write a complete HTML game that teaches "{concept_name}" to a university
-student. Choose the game mechanic that best suits this particular concept."""
+Design and write a complete, animated, story-driven HTML game with named characters
+that teaches "{concept_name}" to a university student. First decide what KIND of
+concept this is, then choose the hands-on mechanic that fits it best (not a plain
+quiz) and make the story and characters specific to this concept."""
 
 
 _DIFFICULTY_GUIDANCE = {
@@ -419,7 +446,7 @@ def generate_concept_game(
             if not raw_content:
                 raise ValueError(f"Model returned empty content (finish_reason={choice.finish_reason}).")
 
-            data = json.loads(raw_content)
+            data = _lenient_json(raw_content)
             html = (data.get("html") or "").strip()
 
             problems = validate_game_html(html)
@@ -476,6 +503,21 @@ def generate_concept_game(
             "Please wait a minute and try again."
         ) from last_error
     raise RuntimeError(f"Game generation failed after 3 attempts: {last_error}")
+
+
+def _lenient_json(raw: str) -> dict:
+    """Parse the model's JSON reply, tolerating the two slips long HTML-in-JSON strings
+    commonly have: raw control characters (newlines/tabs) inside strings, and stray
+    backslashes that are not valid JSON escapes. Both are harmless to repair."""
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        text = text[4:] if text.lower().startswith("json") else text
+    try:
+        return json.loads(text, strict=False)
+    except json.JSONDecodeError:
+        fixed = re.sub(r'\\(?!["\\/bfnrtu])', r'\\\\', text)
+        return json.loads(fixed, strict=False)
 
 
 def _fallback_chain() -> list:

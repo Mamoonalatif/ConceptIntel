@@ -289,7 +289,9 @@ def _get_client() -> Optional[OpenAI]:
     if settings.GEMINI_DIRECT:
         if not settings.GEMINI_API_KEY or settings.GEMINI_API_KEY.startswith("your_"):
             return None
-        return OpenAI(api_key=settings.GEMINI_API_KEY, base_url=GEMINI_OPENAI_BASE_URL, timeout=60.0)
+        return _with_model_fallback(
+            OpenAI(api_key=settings.GEMINI_API_KEY, base_url=GEMINI_OPENAI_BASE_URL, timeout=60.0)
+        )
     if not settings.OPENROUTER_API_KEY or settings.OPENROUTER_API_KEY.startswith("your_"):
         return None
     # Explicit timeout - the openai SDK's default (600s) means a slow/hung free-tier
@@ -297,6 +299,44 @@ def _get_client() -> Optional[OpenAI]:
     # generous for a single chunk's completion while still failing fast enough that
     # the retry loop below actually gets a chance to try again.
     return OpenAI(api_key=settings.OPENROUTER_API_KEY, base_url=settings.OPENROUTER_BASE_URL, timeout=60.0)
+
+
+def _with_model_fallback(client: OpenAI) -> OpenAI:
+    """Make every chat completion on the Google free tier survive one model running out.
+
+    Google's free quotas (500 requests/day, per-minute caps, "high demand" 503s) are
+    enforced PER MODEL, so when GENERATION_MODEL is exhausted a different Gemini model
+    on the same key usually still answers. Wrapping the client here fixes grading, quiz
+    generation, the assistant and everything else at once instead of per call site.
+    Only busy/quota errors trigger a switch; real errors (bad key, bad request) still
+    raise immediately."""
+    fallbacks = [m.strip() for m in (getattr(settings, "GAME_FALLBACK_MODELS", "") or "").split(",") if m.strip()]
+    original = client.chat.completions.create
+    busy = (429, 500, 502, 503, 504)
+
+    def create(*args, **kwargs):
+        try:
+            return original(*args, **kwargs)
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "status_code", None) not in busy:
+                raise
+            primary = kwargs.get("model")
+            last = exc
+            for model in fallbacks:
+                if model == primary:
+                    continue
+                logger.warning("Model %s unavailable (%s); retrying on %s.", primary,
+                               getattr(exc, "status_code", "?"), model)
+                try:
+                    return original(*args, **{**kwargs, "model": model})
+                except Exception as inner:  # noqa: BLE001
+                    if getattr(inner, "status_code", None) not in busy + (404,):
+                        raise
+                    last = inner
+            raise last
+
+    client.chat.completions.create = create  # type: ignore[method-assign]
+    return client
 
 
 def _reasoning_extra_body() -> dict:
