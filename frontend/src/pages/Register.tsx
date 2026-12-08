@@ -116,8 +116,13 @@ const Register: React.FC = () => {
       // The account is created but unverified (see backend/app/auth/routes.py
       // register()) - login will 403 until the emailed link/code is used, so send
       // them straight to the verification page.
-      navigate(`/verify-email?email=${encodeURIComponent(email)}`);
-    } catch (err: any) {
+      // Carry a ?redirect= (e.g. a class join link) through verification so the student
+      // lands back where they were headed instead of losing it.
+      navigate(
+        `/verify-email?email=${encodeURIComponent(email)}`
+        + (redirect ? `&redirect=${encodeURIComponent(redirect)}` : ''),
+      );
+    } catch (err: unknown) {
       setError(apiErrorMessage(err, 'Registration failed. Check inputs.'));
       setLoading(false);
     }
@@ -313,7 +318,7 @@ const Register: React.FC = () => {
             <div className="mt-6 pt-5 border-t border-border text-center space-y-2">
               <p className="text-sm text-text-secondary">
                 Already have an account?{' '}
-                <Link to="/login" className="text-primary font-semibold hover:text-primary-hover hover:underline transition-colors">
+                <Link to={redirect ? `/login?redirect=${encodeURIComponent(redirect)}` : '/login'} className="text-primary font-semibold hover:text-primary-hover hover:underline transition-colors">
                   Sign in
                 </Link>
               </p>

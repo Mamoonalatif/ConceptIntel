@@ -314,7 +314,7 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
 
   // Students only see Approved items; teachers see everything.
   const visibleItems = useMemo(() => {
-    let list = isTeacher ? items : items.filter((i) => i.status === 'Approved');
+    const list = isTeacher ? items : items.filter((i) => i.status === 'Approved');
     return list;
   }, [items, isTeacher]);
 
@@ -789,7 +789,7 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
           <div>
             <div className="flex items-baseline justify-between gap-3 mb-1.5">
               <label className="block text-xs font-semibold text-text-secondary">
-                Generate from a document <span className="text-text-muted font-normal">(optional)</span>
+                Upload relevant document <span className="text-text-muted font-normal">(if any)</span>
               </label>
               {!source && (
                 <button
@@ -797,7 +797,7 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
                   onClick={() => setPasting((p) => !p)}
                   className="text-[12px] text-text-muted hover:text-primary font-semibold"
                 >
-                  {pasting ? 'Upload a file instead' : 'Or paste text'}
+                  {pasting ? 'Upload a document instead' : 'Or paste text'}
                 </button>
               )}
             </div>
@@ -859,10 +859,10 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
                     ? <RefreshCw className="w-5 h-5 text-primary animate-spin" />
                     : <Upload className="w-5 h-5 text-text-muted" />}
                   <p className="text-xs font-semibold text-text-primary">
-                    {extracting ? 'Reading your file...' : 'Drop a file, or click to choose'}
+                    {extracting ? 'Reading your file...' : 'Upload a relevant document, or click to choose'}
                   </p>
                   <p className="text-[12px] text-text-muted">
-                    PDF, DOCX, PPTX, TXT — up to 5MB. Not added to the course.
+                    Optional. PDF, DOCX, PPTX, TXT — up to 5MB. Without one, your course material is used. Not added to the course.
                   </p>
                 </div>
               </div>

@@ -78,7 +78,7 @@ GAME_CALL_TIMEOUT = 180.0
 # Structural floor for "this is a real page, not a stub". A genuine playable game
 # with inlined styles and logic is several kilobytes; anything under this is a
 # skeleton the model gave up on partway through.
-MIN_HTML_CHARS = 1200
+MIN_HTML_CHARS = 9000  # a story-driven, animated game is never smaller; thin skeletons get sent back
 
 # src=/href= pointing at an absolute URL (http://, https://) or a protocol-relative
 # one (//cdn...). data: URIs and same-document fragments (#id) are fine and are
@@ -128,6 +128,21 @@ idea, and the whole game is wrapped in a short, charming STORY so the concept st
 2. ANIMATION (mandatory). Use CSS keyframes/transitions, requestAnimationFrame or
    canvas: characters bob or walk, items slide into place, correct answers sparkle,
    wrong ones shake, progress bars fill, scenes transition. The page must feel alive.
+   ANIMATION TOOLKIT - include ALL of these and actually call them (copy and adapt):
+   CSS: @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+        @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
+        @keyframes pop{0%{transform:scale(.6);opacity:0}70%{transform:scale(1.1)}100%{transform:scale(1);opacity:1}}
+        @keyframes floaty{0%{transform:translateY(0);opacity:1}100%{transform:translateY(-60px);opacity:0}}
+        .hero{animation:bob 2s ease-in-out infinite} .wrong{animation:shake .4s} .enter{animation:pop .4s both}
+        Every scene, card and speech bubble enters with .enter; the hero ALWAYS idles with .hero.
+   JS: a tiny confetti(x,y) that spawns ~24 coloured absolutely-positioned <span> particles with
+        random velocity and removes them after ~900ms (requestAnimationFrame), called on every correct
+        answer and a bigger burst on the final screen; a floating "+10" score popup using floaty;
+        a typewriter effect for the mentor's speech bubble; an animated progress bar (CSS width
+        transition); the hero changes expression (swap emoji/SVG face) on right vs wrong.
+   The page must keep visibly moving even when the player is idle (hero bobbing, drifting
+   background shapes or stars). A page where nothing moves until a click is a failure.
+
 3. THE MECHANIC MUST FIT THE CONCEPT - different concepts get different games. Pick
    by what the concept IS, and do NOT default to multiple choice:
    - a PROCESS / algorithm / lifecycle -> order or run the steps (conveyor belt,
@@ -295,6 +310,22 @@ def validate_game_html(html: str) -> List[str]:
         problems.append(
             f"The document is only {len(stripped)} characters, which is too short to be "
             f"a real playable game (expected at least {MIN_HTML_CHARS})."
+        )
+
+    # 3a. A game needs several controls (start, answers, next, replay), not one lone button.
+    if lowered.count("<button") < 3:
+        problems.append(
+            "The game has fewer than 3 <button> elements. It needs real controls: a start "
+            "button, the answer/action buttons, a next/continue button and a play-again button."
+        )
+
+    # 3b. A static page is not what the product promises: games must move. Cheap proxy:
+    #     real CSS keyframes plus an idle animation applied somewhere.
+    if "@keyframes" not in lowered or "animation" not in lowered.replace("@keyframes", ""):
+        problems.append(
+            "The game has no CSS animation (@keyframes plus an `animation:` rule). Add the "
+            "animation toolkit: a hero that bobs while idle, scenes that pop in, a shake on wrong "
+            "answers and confetti on right ones, so the page keeps moving."
         )
 
     # 4/5. Anything off-origin is dead on arrival under the play endpoint's CSP.

@@ -51,6 +51,7 @@ export const ConceptGames: React.FC<ConceptGamesProps> = ({ courseId, canSolve =
   const [games, setGames] = useState<ConceptGame[]>([]);
   const [concepts, setConcepts] = useState<GeneratableConcept[]>([]);
   const [loading, setLoading] = useState(true);
+  const [conceptsFailed, setConceptsFailed] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -66,13 +67,25 @@ export const ConceptGames: React.FC<ConceptGamesProps> = ({ courseId, canSolve =
   // Load the course's games and its list of concepts in parallel (concept failure falls back to an empty list).
   const load = async () => {
     setLoading(true);
+    setConceptsFailed(false);
     try {
-      const [g, c] = await Promise.all([
-        gameService.list(courseId),
-        contentGenerationService.listConcepts(courseId).catch(() => []),
-      ]);
+      // A failed concept fetch used to be swallowed into an empty list, which the page then
+      // reported as "this course has no concepts" - wrong, and common right after the backend
+      // restarts. Retry twice, then show a real error with a Retry button.
+      const fetchConcepts = async (): Promise<GeneratableConcept[] | null> => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            return await contentGenerationService.listConcepts(courseId);
+          } catch {
+            if (attempt < 2) await new Promise((r) => setTimeout(r, 1500));
+          }
+        }
+        return null;
+      };
+      const [g, c] = await Promise.all([gameService.list(courseId), fetchConcepts()]);
       setGames(g);
-      setConcepts(c);
+      setConcepts(c ?? []);
+      setConceptsFailed(c === null);
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not load the games for this course.'));
     } finally {
@@ -186,9 +199,17 @@ export const ConceptGames: React.FC<ConceptGamesProps> = ({ courseId, canSolve =
           {!canSolve && ' Games you make are available to everyone on this course; playing one through is the student side, not this one.'}
         </p>
 
-        {concepts.length === 0 ? (
+        {concepts.length === 0 && loading ? (
+          <p className="text-xs text-text-muted border border-dashed border-border rounded-xl p-3">Loading concepts…</p>
+        ) : concepts.length === 0 && conceptsFailed ? (
+          <div className="text-xs border border-dashed border-border rounded-xl p-3 flex items-center justify-between gap-3">
+            <span className="text-text-muted">Couldn't load this course's concepts (the server may be restarting).</span>
+            <button type="button" onClick={load} className="btn-secondary text-xs px-3 py-1.5 shrink-0">Retry</button>
+          </div>
+        ) : concepts.length === 0 ? (
           <p className="text-xs text-text-muted border border-dashed border-border rounded-xl p-3">
-            This course has no knowledge-graph concepts yet, so there is nothing to build a game from.
+            This course has no knowledge-graph concepts yet. Upload relevant course material and build the
+            knowledge graph to create games.
           </p>
         ) : (
           <>
