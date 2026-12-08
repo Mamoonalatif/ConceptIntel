@@ -327,6 +327,10 @@ class UploadedFile(Base):
     # "Skipped"  - material_kind="outline": deliberately never embedded, by design.
     rag_status = Column(String, nullable=False, default="Pending")
     rag_error = Column(Text, nullable=True)  # Set only when rag_status="Failed"
+    # Teacher's choice: is this file visible to enrolled students (Files tab, class stream,
+    # download, lecture-source links)? Existing rows were backfilled True; new uploads default
+    # to hidden until the teacher shares them.
+    visible_to_students = Column(Boolean, nullable=False, default=False, server_default="false")
     created_at = Column(DateTime, server_default=func.now())
 
     # Relationships

@@ -26,6 +26,7 @@ class UploadedFileResponse(BaseModel):
     # still validate.
     rag_status: str = "Pending"
     rag_error: Optional[str] = None
+    visible_to_students: bool = False
     created_at: datetime
 
     class Config:

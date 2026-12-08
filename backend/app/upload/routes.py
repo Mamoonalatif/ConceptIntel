@@ -238,6 +238,7 @@ def upload_file(
     # confirmation that the file holds the WHOLE of each listed chapter.
     chapter_ids: Optional[str] = Form(None),
     chapters_complete: bool = Form(True),
+    visible_to_students: bool = Form(False),
     db: Session = Depends(get_db),
     current_teacher: User = Depends(get_current_teacher)
 ):
@@ -338,6 +339,7 @@ def upload_file(
         file_type=file_type,
         file_size=file_size,
         material_kind=kind,
+        visible_to_students=bool(visible_to_students) and kind == "material",
         status="Uploaded"
     )
     db.add(new_file)
@@ -352,6 +354,32 @@ def upload_file(
     background_tasks.add_task(process_uploaded_file_task, new_file.id)
 
     return new_file
+
+
+# Ids of this course's files the teacher has chosen to share with students.
+def _student_visible_file_ids(db: Session, course_id: int) -> set:
+    rows = db.query(UploadedFile.id).filter(
+        UploadedFile.course_id == course_id, UploadedFile.visible_to_students.is_(True)).all()
+    return {r[0] for r in rows}
+
+
+# PATCH /files/{id}/visibility - owner teacher shows or hides a file for students.
+@router.patch("/{id}/visibility", response_model=UploadedFileResponse)
+def set_file_visibility(
+    id: int,
+    body: dict,
+    db: Session = Depends(get_db),
+    current_teacher: User = Depends(get_current_teacher),
+):
+    f = db.query(UploadedFile).filter(UploadedFile.id == id, UploadedFile.teacher_id == current_teacher.id).first()
+    if not f:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
+    if f.material_kind != "material":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only course material can be shared with students.")
+    f.visible_to_students = bool(body.get("visible_to_students"))
+    db.commit()
+    db.refresh(f)
+    return f
 
 
 # GET /files/course/{id}/search - semantic (vector) search over the course's chunks.
@@ -372,7 +400,11 @@ def search_course_content(
     assert_course_access(db, course, current_user)
 
     from app.rag.retrieval import retrieve
-    return retrieve(db, course_id, q)
+    results = retrieve(db, course_id, q)
+    if current_user.role == "student":
+        shown = _student_visible_file_ids(db, course_id)
+        results = [r for r in results if r.get("file_id") in shown]
+    return results
 
 
 # GET /files/course/{id} - metadata for every file in a course.
@@ -390,7 +422,10 @@ def list_course_files(
             detail="Course not found"
         )
     assert_course_access(db, course, current_user)
-    return db.query(UploadedFile).filter(UploadedFile.course_id == course_id).all()
+    q = db.query(UploadedFile).filter(UploadedFile.course_id == course_id)
+    if current_user.role == "student":
+        q = q.filter(UploadedFile.visible_to_students.is_(True))
+    return q.all()
 
 
 # GET /files/{id} - streams a file from S3, Supabase or local disk after an access check.
@@ -410,6 +445,8 @@ def download_file(
     course = db.query(Course).filter(Course.id == file_record.course_id).first()
     if course:
         assert_course_access(db, course, current_user)
+    if current_user.role == "student" and not file_record.visible_to_students:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
 
     file_url = file_record.file_url
 

@@ -713,10 +713,13 @@ export const uploadService = {
     // Outline chapters this material covers (see curriculumService). `chaptersComplete`
     // is the teacher's confirmation that the file holds the WHOLE of each chapter.
     chapters?: { chapterIds: number[]; chaptersComplete?: boolean },
+    // Teacher's choice: share this file with enrolled students (default: hidden).
+    visibleToStudents = false,
   ) => {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('material_kind', materialKind);
+    formData.append('visible_to_students', String(visibleToStudents));
     if (chapters && chapters.chapterIds.length > 0) {
       formData.append('chapter_ids', chapters.chapterIds.join(','));
       formData.append('chapters_complete', String(chapters.chaptersComplete ?? true));
@@ -738,6 +741,11 @@ export const uploadService = {
   searchContent: async (courseId: number, query: string): Promise<ContentSearchResult[]> => {
     // 60s: the first search after a backend restart may have to load the embedding model.
     const res = await api.get(`/files/course/${courseId}/search`, { params: { q: query }, timeout: 60000 });
+    return res.data;
+  },
+  // Shows or hides an uploaded file for students (owner teacher only).
+  setFileVisibility: async (fileId: number, visible: boolean) => {
+    const res = await api.patch(`/files/${fileId}/visibility`, { visible_to_students: visible });
     return res.data;
   },
   // Deletes an uploaded file.
@@ -1441,7 +1449,9 @@ export const meetingService = {
 // `post_type`; fields that don't apply to a given post_type are null.
 export interface StreamItem {
   id: number;
-  post_type: 'announcement' | 'assignment' | 'material' | 'meeting';
+  post_type: 'announcement' | 'assignment' | 'material' | 'meeting' | 'file';
+  file_id?: number | null;
+  visible_to_students?: boolean | null;
   course_id: number;
   teacher_id: number;
   teacher_name: string | null;

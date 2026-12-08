@@ -3,9 +3,9 @@
 import React, { useEffect, useState } from 'react';
 import {
   Megaphone, Send, Pencil, Trash2, X, Check, RefreshCw, User,
-  ClipboardList, FolderOpen, Video, Paperclip, Download, Link as LinkIcon, Clock,
+  ClipboardList, FolderOpen, Video, Paperclip, Download, Link as LinkIcon, Clock, FileText,
 } from 'lucide-react';
-import { announcementService, materialService, meetingService, streamService } from '../services/api';
+import { announcementService, materialService, meetingService, streamService, uploadService, API_URL } from '../services/api';
 import type { StreamItem } from '../services/api';
 import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import { timeAgo, parseUtc } from '../lib/time';
@@ -16,6 +16,8 @@ import { apiErrorMessage } from '../lib/apiError';
 interface ClassStreamProps {
   courseId: number;
   isTeacher: boolean;
+  // Lets stream cards jump to another course tab (e.g. an assignment card -> Classwork).
+  onOpenSection?: (key: string) => void;
 }
 
 // Which extra composer (material or meeting form) is open; null means none.
@@ -26,11 +28,12 @@ const POST_TYPE_META: Record<string, { label: string; icon: React.ElementType; b
   announcement: { label: 'Announcement', icon: Megaphone, badgeClass: 'bg-primary-muted text-primary border-primary/20' },
   assignment: { label: 'Assignment', icon: ClipboardList, badgeClass: 'bg-secondary-muted text-secondary border-secondary/20' },
   material: { label: 'Material', icon: FolderOpen, badgeClass: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20' },
+  file: { label: 'Lecture file', icon: FileText, badgeClass: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/10 dark:text-sky-400 dark:border-sky-500/20' },
   meeting: { label: 'Meeting', icon: Video, badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20' },
 };
 
 // Main component: loads the merged stream for the course and renders the composers (teacher only) and the feed.
-export const ClassStream: React.FC<ClassStreamProps> = ({ courseId, isTeacher }) => {
+export const ClassStream: React.FC<ClassStreamProps> = ({ courseId, isTeacher, onOpenSection }) => {
   const [items, setItems] = useState<StreamItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -451,7 +454,13 @@ export const ClassStream: React.FC<ClassStreamProps> = ({ courseId, isTeacher })
                           {item.points !== null && (
                             <span className="text-[12px] font-bold text-text-muted">{item.points} pts</span>
                           )}
-                          <span className="text-[12px] font-semibold text-secondary">See Assignments below to submit/manage.</span>
+                          <button
+                            type="button"
+                            onClick={() => onOpenSection?.('classwork')}
+                            className="text-[12px] font-bold text-primary hover:underline"
+                          >
+                            {isTeacher ? 'View submissions in Classwork' : 'Open in Classwork to submit'}
+                          </button>
                         </div>
                       )}
 
@@ -474,6 +483,32 @@ export const ClassStream: React.FC<ClassStreamProps> = ({ courseId, isTeacher })
                             >
                               <LinkIcon className="w-3 h-3" /> Open link
                             </a>
+                          )}
+                        </div>
+                      )}
+
+                      {item.post_type === 'file' && item.file_id != null && (
+                        <div className="flex flex-wrap items-center gap-3 mt-2">
+                          <button
+                            onClick={() => downloadAuthenticated(`${API_URL}/files/${item.file_id}`, item.attachment_filename || 'lecture')}
+                            className="inline-flex items-center gap-1 text-[12px] font-semibold text-primary hover:underline"
+                          >
+                            <Download className="w-3 h-3" /> {item.attachment_filename}
+                          </button>
+                          {isTeacher && (
+                            <button
+                              onClick={async () => {
+                                try {
+                                  await uploadService.setFileVisibility(item.file_id!, !item.visible_to_students);
+                                  fetchItems(true);
+                                } catch (err) {
+                                  setError(apiErrorMessage(err, 'Could not change visibility.'));
+                                }
+                              }}
+                              className="text-[11px] font-bold px-2 py-0.5 rounded-full border border-border text-text-muted hover:text-primary"
+                            >
+                              {item.visible_to_students ? 'Shown to students - click to hide' : 'Hidden from students - click to show'}
+                            </button>
                           )}
                         </div>
                       )}

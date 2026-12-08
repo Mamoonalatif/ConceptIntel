@@ -5,7 +5,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Sparkles, BookOpen, Network, AlertTriangle, Gamepad2, Brain, FileCheck2,
-  Library, LibraryBig as Library2, Target, Radio, NotebookPen,
+  Library, LibraryBig as Library2, Target, Radio, NotebookPen, FileText,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { getPrimaryNavItems } from '../lib/roleNav';
@@ -19,6 +19,7 @@ import { QuestionBank } from '../components/QuestionBank';
 import { EmptyStateIllustration } from '../components/illustrations';
 import { ContentLibrary } from '../components/content/ContentLibrary';
 import { LectureNotes } from '../components/content/LectureNotes';
+import { LectureFiles } from '../components/content/LectureFiles';
 import { PracticeHub } from '../components/PracticeHub';
 import { LiveQuiz } from '../components/LiveQuiz';
 import { apiErrorMessage } from '../lib/apiError';
@@ -45,7 +46,7 @@ interface CourseLite {
  * Students get the same page in read-only form - the approved library plus the
  * concept games - so there is one place to go for "study material" regardless of role.
  */
-type StudioTab = 'generate' | 'library' | 'notes' | 'study' | 'practice' | 'exams' | 'live' | 'bank' | 'games';
+type StudioTab = 'generate' | 'library' | 'notes' | 'files' | 'study' | 'practice' | 'exams' | 'live' | 'bank' | 'games';
 
 export const ContentStudioPage: React.FC = () => {
   const { user } = useAuth();
@@ -236,6 +237,7 @@ export const ContentStudioPage: React.FC = () => {
                   answer keys. */}
               {([
                 { key: 'notes', label: 'Lecture notes', icon: NotebookPen },
+                { key: 'files', label: 'Lecture files', icon: FileText },
                 { key: 'study', label: 'Learn / Test / Match', icon: Brain },
                 { key: 'practice', label: 'Practice & progress', icon: Target },
                 { key: 'exams', label: 'Exams', icon: FileCheck2 },
@@ -271,6 +273,9 @@ export const ContentStudioPage: React.FC = () => {
             )}
             {courseId && tab === 'library' && (
               <ContentLibrary key={`lib-${courseId}`} courseId={courseId} canManage={canAuthor} />
+            )}
+            {courseId && tab === 'files' && (
+              <LectureFiles key={`f-${courseId}`} courseId={courseId} canManage={isTeacher} />
             )}
             {courseId && tab === 'notes' && (
               <LectureNotes key={`n-${courseId}`} courseId={courseId} canManage={canAuthor} />

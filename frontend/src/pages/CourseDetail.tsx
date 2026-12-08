@@ -96,6 +96,7 @@ interface UploadedFile {
   material_kind?: string;
   rag_status?: string;
   rag_error?: string | null;
+  visible_to_students?: boolean;
   created_at: string;
 }
 
@@ -135,6 +136,7 @@ const CourseDetail: React.FC = () => {
   // Which kind of document the next upload is. Chosen explicitly rather than inferred
   // from the filename - see the upload card for why the distinction matters.
   const [uploadKind, setUploadKind] = useState<'material' | 'outline'>('material');
+  const [shareOnUpload, setShareOnUpload] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -271,7 +273,7 @@ const CourseDetail: React.FC = () => {
     setError('');
     setSuccess('');
     try {
-      await uploadService.uploadFile(idNum, selectedFile, uploadKind);
+      await uploadService.uploadFile(idNum, selectedFile, uploadKind, undefined, shareOnUpload && uploadKind === 'material');
       setSuccess(
         uploadKind === 'outline'
           ? `"${selectedFile.name}" uploaded as the course outline. It won't be indexed for search - it's used to scope concept extraction.`
@@ -690,7 +692,7 @@ const CourseDetail: React.FC = () => {
         {activeSection === 'stream' && (
           <div className="space-y-6">
             {/* Class Stream - Google Classroom-style announcements feed */}
-            <ClassStream courseId={idNum} isTeacher={isTeacher} />
+            <ClassStream courseId={idNum} isTeacher={isTeacher} onOpenSection={(k) => setActiveSection(k as SectionKey)} />
           </div>
         )}
 
@@ -761,6 +763,13 @@ const CourseDetail: React.FC = () => {
                     ? 'Indexed for semantic search and used to ground generated study material and grading.'
                     : 'Not indexed for search. Used to keep extracted concepts inside the syllabus scope and consistently named.'}
                 </p>
+
+                {uploadKind === 'material' && (
+                  <label className="flex items-center gap-2 mb-3 text-[13px] text-text-secondary cursor-pointer">
+                    <input type="checkbox" checked={shareOnUpload} onChange={(e) => setShareOnUpload(e.target.checked)} />
+                    Show this file to students (you can change it any time)
+                  </label>
+                )}
 
                 {uploadKind === 'outline' && (
                   <div className="flex flex-wrap items-center gap-2 mb-3 rounded-xl border border-primary/20 bg-primary-muted px-3 py-2">
@@ -880,6 +889,26 @@ const CourseDetail: React.FC = () => {
                             </button>
                             {isTeacher && (
                               <>
+                                {file.material_kind !== 'outline' && (
+                                  <button
+                                    onClick={async () => {
+                                      try {
+                                        await uploadService.setFileVisibility(file.id, !file.visible_to_students);
+                                        fetchData();
+                                      } catch (err) {
+                                        setError(apiErrorMessage(err, 'Could not change visibility.'));
+                                      }
+                                    }}
+                                    className={`inline-flex items-center gap-1 px-2 py-1 border rounded-lg text-[11px] font-bold transition-all ${
+                                      file.visible_to_students
+                                        ? 'bg-primary-muted border-primary/30 text-primary'
+                                        : 'bg-background border-border text-text-muted'
+                                    }`}
+                                    title={file.visible_to_students ? 'Visible to students - click to hide' : 'Hidden from students - click to show'}
+                                  >
+                                    {file.visible_to_students ? 'Shown to students' : 'Hidden'}
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => handleReprocessFile(file.id)}
                                   className="inline-flex p-1.5 bg-background hover:bg-primary-muted border border-border hover:border-primary/30 text-text-muted hover:text-primary rounded-lg transition-all"

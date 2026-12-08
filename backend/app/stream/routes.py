@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
-from app.database.models import Announcement, Assignment, Material, Meeting, Course, User
+from app.database.models import Announcement, Assignment, Material, Meeting, Course, User, UploadedFile
 from app.stream.schemas import StreamItem
 from app.auth.routes import get_current_user
 from app.courses.access import assert_course_access
@@ -70,6 +70,18 @@ def get_class_stream(
             teacher_name=mt.teacher.full_name if mt.teacher else None,
             title=mt.title, content=mt.description, created_at=mt.created_at, updated_at=mt.updated_at,
             meeting_link=mt.meeting_link, scheduled_at=mt.scheduled_at, duration_minutes=mt.duration_minutes,
+        ))
+
+    # Uploaded lecture files the teacher shared (teachers also see hidden ones, flagged).
+    fq = db.query(UploadedFile).filter(UploadedFile.course_id == course_id, UploadedFile.material_kind == "material")
+    if current_user.role == "student":
+        fq = fq.filter(UploadedFile.visible_to_students.is_(True))
+    for f in fq.all():
+        items.append(StreamItem(
+            id=f.id, post_type="file", course_id=f.course_id, teacher_id=f.teacher_id,
+            teacher_name=course.teacher.full_name if getattr(course, "teacher", None) else None,
+            title=f.filename, content="Lecture material", created_at=f.created_at, updated_at=None,
+            attachment_filename=f.filename, file_id=f.id, visible_to_students=f.visible_to_students,
         ))
 
     # Newest first across all post types.

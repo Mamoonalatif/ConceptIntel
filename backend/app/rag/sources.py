@@ -124,7 +124,8 @@ def find_concept_sources(
         return result
 
     files = {f.id: f for f in db.query(UploadedFile).filter(
-        UploadedFile.course_id == course.id, UploadedFile.material_kind == "material").all()}
+        UploadedFile.course_id == course.id, UploadedFile.material_kind == "material",
+        UploadedFile.visible_to_students.is_(True)).all()}
     if not files:
         return result
 
