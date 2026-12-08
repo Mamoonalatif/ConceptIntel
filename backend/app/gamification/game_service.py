@@ -441,7 +441,7 @@ def generate_concept_game(
     # Google's "high demand" 503 is per MODEL, each with its own free capacity. So on a
     # busy-type error we rotate straight to the next free Gemini model (no extra key,
     # no waiting) and only back off once every model in the chain has been tried.
-    chain = [(client, settings.GENERATION_MODEL, _reasoning_extra_body())] + _fallback_chain()
+    chain = [(client, settings.GAME_MODEL, _reasoning_extra_body())] + _fallback_chain()
     total_attempts = min(6, len(chain) + 2)
     model_idx = 0
 
@@ -562,7 +562,7 @@ def _fallback_chain() -> list:
     names = getattr(settings, "GAME_FALLBACK_MODELS", "") or ""
     client = OpenAI(api_key=key, base_url=GEMINI_OPENAI_BASE_URL, timeout=GAME_CALL_TIMEOUT)
     return [(client, m.strip(), {}) for m in names.split(",")
-            if m.strip() and m.strip() != settings.GENERATION_MODEL]
+            if m.strip() and m.strip() != settings.GAME_MODEL]
 
 
 def _fatal_api_error(exc: Exception) -> Optional[str]:
