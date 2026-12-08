@@ -120,7 +120,17 @@ def _accessible_course_ids(db: Session, user: User) -> List[int]:
     return list(ids)
 
 
-def _grounded_content(db: Session, user: User, new_user_content: str, sources_out: Optional[list] = None) -> str:
+def _retrieval_query(history: List[ChatMessage], new_user_content: str) -> str:
+    """Short follow-ups ("explain that more", "why?") embed to nothing useful on their own, so
+    the previous user question is prepended to give retrieval its topic."""
+    if len(new_user_content.split()) >= 8:
+        return new_user_content
+    previous = [m.content for m in history if m.role == "user"]
+    return f"{previous[-1]} {new_user_content}" if previous else new_user_content
+
+
+def _grounded_content(db: Session, user: User, new_user_content: str, sources_out: Optional[list] = None,
+                      history: Optional[List[ChatMessage]] = None) -> str:
     """Appends relevant excerpts from this user's own course material to their
     message, for the model to see - the stored ChatMessage keeps the original text
     (see assistant/routes.py), only the copy sent to the provider carries this.
@@ -132,12 +142,21 @@ def _grounded_content(db: Session, user: User, new_user_content: str, sources_ou
     if not course_ids:
         return new_user_content
     try:
-        retrieved = retrieve(db, course_ids=course_ids, query=new_user_content)
+        retrieved = retrieve(
+            db, course_ids=course_ids, query=_retrieval_query(history or [], new_user_content),
+            only_student_visible=user.role.lower() == "student",
+        )
     except Exception as e:
         logger.warning("Assistant RAG retrieval failed, answering ungrounded: %s: %s", type(e).__name__, str(e))
         return new_user_content
     if not retrieved:
         return new_user_content
+    if sources_out is not None:
+        seen = set()
+        for r in retrieved:  # one citation per distinct source, best score first
+            if r["citation"] not in seen:
+                seen.add(r["citation"])
+                sources_out.append({"citation": r["citation"], "score": r["score"]})
     return f"{new_user_content}\n\nCourse material excerpts:\n\n{format_excerpts(retrieved)}"
 
 
@@ -272,7 +291,7 @@ def generate_assistant_reply(
     could answer.
     """
     provider = _provider()
-    effective_content = _grounded_content(db, user, new_user_content, sources_out)
+    effective_content = _grounded_content(db, user, new_user_content, sources_out, history)
 
     # Ordered attempt list, deduplicated: when OpenRouter IS the configured provider
     # there is nothing to fall back to, and retrying it would just be the retry

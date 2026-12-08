@@ -62,6 +62,7 @@ def retrieve(
     source_types: Optional[List[str]] = None,
     file_id: Optional[int] = None,
     course_ids: Optional[List[int]] = None,
+    only_student_visible: bool = False,
 ) -> list[dict]:
     """Top-k most relevant chunks for a course (or a set of courses), each with a
     similarity score and a human-readable citation.
@@ -99,6 +100,9 @@ def retrieve(
         .filter(ContentChunk.course_id.in_(ids))
         .filter(UploadedFile.material_kind == "material")
     )
+    if only_student_visible:
+        # A student must never be answered from a file the teacher has not shared.
+        q = q.filter(UploadedFile.visible_to_students.is_(True))
     if source_types:
         q = q.filter(ContentChunk.source_type.in_(source_types))
     if file_id is not None:
