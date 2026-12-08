@@ -1,7 +1,7 @@
 # SQLAlchemy ORM models: one class per database table (users, courses, content, graph jobs, assessments, outcomes...).
 # Tables are created from these classes at startup via Base.metadata.create_all (see main.py).
 from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime, Date, Text, Boolean, UniqueConstraint, func
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, backref
 from pgvector.sqlalchemy import Vector
 from app.config import settings
 from app.database.connection import Base
@@ -1464,7 +1464,7 @@ class Rubric(Base):
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    assignment = relationship("Assignment", backref="rubric", uselist=False)
+    assignment = relationship("Assignment", backref=backref("rubric", uselist=False, cascade="all, delete-orphan"), uselist=False)
     criteria = relationship(
         "RubricCriterion", back_populates="rubric",
         cascade="all, delete-orphan", order_by="RubricCriterion.order_index",
