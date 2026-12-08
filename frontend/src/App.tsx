@@ -1,7 +1,7 @@
 // Root component: sets up providers (React Query, Auth) and defines every route,
 // with guards that enforce login and role/authority access.
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -22,6 +22,7 @@ import ProgramCoordinatorDashboard from './pages/ProgramCoordinatorDashboard';
 import CourseCoordinatorDashboard from './pages/CourseCoordinatorDashboard';
 import CourseDetail from './pages/CourseDetail';
 import KnowledgeGraph from './pages/KnowledgeGraph';
+import { StudentConceptMap } from './components/StudentConceptMap';
 import CourseSchedule from './pages/CourseSchedule';
 import JoinCourse from './pages/JoinCourse';
 import ProfilePage from './pages/ProfilePage';
@@ -270,7 +271,7 @@ const AppContent: React.FC = () => {
           path="/course/:courseId/graph"
           element={
             <PrivateRoute>
-              <KnowledgeGraph />
+              <GraphRoute />
             </PrivateRoute>
           }
         />
@@ -302,6 +303,14 @@ const App: React.FC = () => {
       </AuthProvider>
     </QueryClientProvider>
   );
+};
+
+// Teachers get the full editable graph; students get their read-only mastery map.
+const GraphRoute: React.FC = () => {
+  const { user } = useAuth();
+  const { courseId } = useParams<{ courseId: string }>();
+  if (user?.role === 'student') return <StudentConceptMap courseId={Number(courseId)} />;
+  return <KnowledgeGraph />;
 };
 
 export default App;

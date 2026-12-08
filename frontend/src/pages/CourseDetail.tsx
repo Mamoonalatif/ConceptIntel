@@ -16,6 +16,7 @@ import { Assignments } from '../components/Assignments';
 import { ContentGeneration } from '../components/ContentGeneration';
 import { Gamification } from '../components/Gamification';
 import { RevisionPlanCard } from '../components/RevisionPlan';
+import { ClassHeatmap } from '../components/ClassHeatmap';
 import { OutcomeAttainment } from '../components/OutcomeAttainment';
 import { DiffGraphPreview } from '../components/DiffGraphPreview';
 import { GraphSubmissionLog } from '../components/GraphSubmissionLog';
@@ -1101,6 +1102,9 @@ const CourseDetail: React.FC = () => {
 
             {/* Adaptive Engine - personalized revision plan (students only) */}
             {!isTeacher && <RevisionPlanCard courseId={idNum} />}
+
+            {/* Class heatmap - weakest concepts across the class (teachers only) */}
+            {isTeacher && <ClassHeatmap courseId={idNum} />}
 
             {/* CLO/PLO attainment - the outcome-chain reporting layer (students only) */}
             {!isTeacher && <OutcomeAttainment courseId={idNum} />}
