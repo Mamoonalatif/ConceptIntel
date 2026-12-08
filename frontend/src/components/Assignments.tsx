@@ -130,8 +130,31 @@ const StudentFeedbackPanel: React.FC<{ sub: SubmissionSummary; courseId: number 
     ? (sub.feedback ?? '').split(/\n\s*\n|\n\s*-\s/)[0].trim()
     : (sub.feedback ?? '');
   const hint = (s: number) => (s >= 65 ? 'bg-emerald-500' : s >= 40 ? 'bg-amber-500' : 'bg-rose-500');
+  const [showDetails, setShowDetails] = useState(false);
+  // Short version: first two sentences only, so the feedback is readable at a glance.
+  const brief = (summary.match(/[^.!?]+[.!?]+/g) ?? [summary]).slice(0, 2).join(' ').trim();
   return (
     <div className="mt-1.5 space-y-2">
+      <div className="bg-background border border-border rounded-lg p-3 text-xs text-text-secondary">
+        {brief}
+        {weak.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+            <span className="font-bold text-rose-600">Work on:</span>
+            {weak.map((c) => (
+              <span
+                key={c.concept_node_id}
+                className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[11px] font-semibold text-rose-700 dark:bg-rose-500/10 dark:border-rose-500/20 dark:text-rose-400"
+              >
+                {c.concept_name} {c.score}/100
+              </span>
+            ))}
+          </div>
+        )}
+        <button onClick={() => setShowDetails(!showDetails)} className="mt-2 block text-[12px] font-bold text-primary hover:underline">
+          {showDetails ? 'Hide details' : 'Details'}
+        </button>
+      </div>
+      {!showDetails ? null : (<>
       <div className="bg-background border border-border rounded-lg p-3 text-xs text-text-secondary whitespace-pre-wrap">
         {summary}
       </div>
@@ -195,6 +218,7 @@ const StudentFeedbackPanel: React.FC<{ sub: SubmissionSummary; courseId: number 
           Solid on: {concepts.filter((c) => !c.weak).map((c) => `${c.concept_name} (${c.score})`).join(', ')}
         </p>
       )}
+      </>)}
     </div>
   );
 };

@@ -16,3 +16,13 @@ export async function downloadAuthenticated(url: string, filename: string): Prom
   link.remove();
   URL.revokeObjectURL(objectUrl);
 }
+
+// Opens a protected file in a new browser tab (inline viewer, PDFs jump to `page`) instead of saving it.
+export async function openAuthenticated(url: string, page?: number | null): Promise<void> {
+  const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+  const res = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new Error(`Open failed (${res.status})`);
+  const blob = await res.blob();
+  const typed = blob.type && blob.type !== 'application/octet-stream' ? blob : new Blob([blob], { type: 'application/pdf' });
+  window.open(URL.createObjectURL(typed) + (page ? `#page=${page}` : ''), '_blank', 'noopener');
+}

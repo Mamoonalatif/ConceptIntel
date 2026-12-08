@@ -4,7 +4,7 @@
 // CLO/PLO/GA outcomes view and export the graph. Students are redirected away and only
 // reach a search-only version of this screen.
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 
 import ReactFlow, {
   Background,
@@ -537,6 +537,20 @@ const KnowledgeGraphInner: React.FC = () => {
     setEditDiff(concept.difficulty);
     setTimeout(() => setHighlightedId(null), 2000);
   };
+
+  // Deep link from assignment feedback: ?concept=<id> focuses that concept (stays highlighted).
+  const [searchParams] = useSearchParams();
+  const deepLinkedId = searchParams.get('concept');
+  const deepLinkDone = useRef<string | null>(null);
+  useEffect(() => {
+    if (!deepLinkedId || deepLinkDone.current === deepLinkedId || nodes.length === 0) return;
+    const target = concepts.find((c) => c.id === deepLinkedId);
+    if (!target) return;
+    deepLinkDone.current = deepLinkedId;
+    const t = setTimeout(() => handleSearchSelect(target), 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deepLinkedId, nodes, concepts]);
 
   // ── Update Node ──
   // Submits the edited name/description/difficulty (becomes an edit proposal for approval).
