@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AppShell, type NavItem } from '../components/AppShell';
 import { EmptyStateIllustration } from '../components/illustrations';
-import { assistantService } from '../services/api';
+import { assistantService, courseService, enrollmentService } from '../services/api';
 import type { ChatMessageItem } from '../services/api';
 import { timeAgo } from '../lib/time';
 import { useAuth } from '../context/AuthContext';
@@ -38,6 +38,20 @@ const AssistantPage: React.FC = () => {
   const [sending, setSending] = useState(false);
   const [input, setInput] = useState('');
   const [clearing, setClearing] = useState(false);
+  // Optional course scope: answers come only from this course's material.
+  const [courseOptions, setCourseOptions] = useState<{ id: number; name: string }[]>([]);
+  const [scopeCourseId, setScopeCourseId] = useState<number | ''>('');
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const list: any[] = user?.role === 'student'
+          ? ((await enrollmentService.getMyCourses()) || []).map((e: any) => e.course).filter(Boolean)
+          : user?.role === 'teacher' ? ((await courseService.getTeacherCourses()) || []) : ((await courseService.getAll()) || []);
+        setCourseOptions(list.filter((c) => c?.id && c?.name).map((c) => ({ id: c.id, name: c.name })));
+      } catch { setCourseOptions([]); }
+    };
+    if (user) load();
+  }, [user]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -84,7 +98,7 @@ const AssistantPage: React.FC = () => {
     setInput('');
     setSending(true);
     try {
-      const reply = await assistantService.sendMessage(content);
+      const reply = await assistantService.sendMessage(content, scopeCourseId === '' ? null : scopeCourseId);
       setMessages((prev) => [...prev, reply]);
     } catch {
       setMessages((prev) => [
@@ -216,6 +230,19 @@ const AssistantPage: React.FC = () => {
 
         {/* Composer */}
         <div className="border-t border-border p-3 sm:p-4">
+          {courseOptions.length > 0 && (
+            <label className="flex items-center gap-2 mb-2 text-xs text-text-muted">
+              Ask about:
+              <select
+                className="input-light py-1 text-xs"
+                value={scopeCourseId}
+                onChange={(e) => setScopeCourseId(e.target.value ? Number(e.target.value) : '')}
+              >
+                <option value="">All my courses</option>
+                {courseOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+          )}
           <div className="flex items-end gap-2">
             <textarea
               ref={textareaRef}

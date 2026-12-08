@@ -60,7 +60,7 @@ def send_message(
         db.refresh(user_message)
 
         sources: list = []
-        reply_content = generate_assistant_reply(db, current_user, history, payload.content, sources_out=sources)
+        reply_content = generate_assistant_reply(db, current_user, history, payload.content, sources_out=sources, course_id=payload.course_id)
 
         assistant_message = ChatMessage(user_id=current_user.id, role="assistant", content=reply_content)
         db.add(assistant_message)

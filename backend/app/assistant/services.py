@@ -130,7 +130,7 @@ def _retrieval_query(history: List[ChatMessage], new_user_content: str) -> str:
 
 
 def _grounded_content(db: Session, user: User, new_user_content: str, sources_out: Optional[list] = None,
-                      history: Optional[List[ChatMessage]] = None) -> str:
+                      history: Optional[List[ChatMessage]] = None, course_id: Optional[int] = None) -> str:
     """Appends relevant excerpts from this user's own course material to their
     message, for the model to see - the stored ChatMessage keeps the original text
     (see assistant/routes.py), only the copy sent to the provider carries this.
@@ -139,6 +139,9 @@ def _grounded_content(db: Session, user: User, new_user_content: str, sources_ou
     across all of them) rather than looping per course, since this is one chat
     question, not a per-course report."""
     course_ids = _accessible_course_ids(db, user)
+    if course_id is not None:
+        # Scoped chat: only that course, and only if the user may see it.
+        course_ids = [course_id] if course_id in course_ids else []
     if not course_ids:
         return new_user_content
     try:
@@ -272,7 +275,7 @@ def _dispatch(provider: str, history: List[ChatMessage], new_user_content: str) 
 @trace_ai_call("assistant-reply")
 def generate_assistant_reply(
     db: Session, user: User, history: List[ChatMessage], new_user_content: str,
-    sources_out: Optional[list] = None,
+    sources_out: Optional[list] = None, course_id: Optional[int] = None,
 ) -> str:
     """Calls an AI provider with recent conversation history plus the new user
     message and returns its prose reply.
@@ -291,7 +294,7 @@ def generate_assistant_reply(
     could answer.
     """
     provider = _provider()
-    effective_content = _grounded_content(db, user, new_user_content, sources_out, history)
+    effective_content = _grounded_content(db, user, new_user_content, sources_out, history, course_id)
 
     # Ordered attempt list, deduplicated: when OpenRouter IS the configured provider
     # there is nothing to fall back to, and retrying it would just be the retry

@@ -655,11 +655,11 @@ export const assistantService = {
     return res.data;
   },
   // Sends a message and returns the assistant reply.
-  sendMessage: async (content: string): Promise<ChatMessageItem> => {
+  sendMessage: async (content: string, courseId?: number | null): Promise<ChatMessageItem> => {
     // Longer than the shared 20s default: a reply can include a course-material search
     // (first call loads the embedding model) plus the AI call, and a provider
     // fallback on top of that.
-    const res = await api.post('/assistant/messages', { content }, { timeout: 90000 });
+    const res = await api.post('/assistant/messages', { content, course_id: courseId ?? null }, { timeout: 90000 });
     return res.data;
   },
   // Clears the chat history.

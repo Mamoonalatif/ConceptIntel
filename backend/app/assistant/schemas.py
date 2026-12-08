@@ -1,12 +1,14 @@
 # Pydantic models for the assistant chat API.
 from datetime import datetime
-from typing import List
+from typing import List, Optional
 from pydantic import BaseModel, Field
 
 
 # Incoming user message (1 to 4000 characters).
 class ChatMessageCreate(BaseModel):
     content: str = Field(min_length=1, max_length=4000)
+    # Optional: answer only from this one course's material (must be a course the user can access).
+    course_id: Optional[int] = None
 
 
 # One piece of course material the reply was grounded on (RAG source).
