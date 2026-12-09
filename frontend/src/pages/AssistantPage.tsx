@@ -5,11 +5,11 @@ import { useNavigate } from 'react-router-dom';
 import { AppShell, type NavItem } from '../components/AppShell';
 import { EmptyStateIllustration } from '../components/illustrations';
 import { assistantService, courseService, enrollmentService } from '../services/api';
-import type { ChatMessageItem } from '../services/api';
+import type { ChatMessageItem, ConversationItem } from '../services/api';
 import { timeAgo } from '../lib/time';
 import { useAuth } from '../context/AuthContext';
 import { getPrimaryNavItems } from '../lib/roleNav';
-import { Sparkles, Send, RotateCcw, Loader2, Bot, GraduationCap, Presentation, UserCog, Network, Layers, User as UserIcon } from 'lucide-react';
+import { Sparkles, Send, RotateCcw, Loader2, Trash2, MessageSquare, Bot, GraduationCap, Presentation, UserCog, Network, Layers, User as UserIcon } from 'lucide-react';
 
 // A literal "who's talking" character per role, in the app's teal theme
 // (same rgb(var(--primary)) badge used everywhere else): a graduate for
@@ -37,7 +37,9 @@ const AssistantPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [input, setInput] = useState('');
-  const [clearing, setClearing] = useState(false);
+  // Saved chats (history sidebar) and which one is open; null = a new, unsaved chat.
+  const [conversations, setConversations] = useState<ConversationItem[]>([]);
+  const [activeId, setActiveId] = useState<number | null>(null);
   // Optional course scope: answers come only from this course's material.
   const [courseOptions, setCourseOptions] = useState<{ id: number; name: string }[]>([]);
   const [scopeCourseId, setScopeCourseId] = useState<number | ''>('');
@@ -59,23 +61,46 @@ const AssistantPage: React.FC = () => {
   // looks identical everywhere instead of collapsing to just the global links.
   const navItems: NavItem[] = getPrimaryNavItems(user, navigate);
 
-  // Loads the stored conversation from the backend.
-  const fetchHistory = async () => {
+  const refreshConversations = async () => {
+    try { setConversations(await assistantService.getConversations()); } catch { /* sidebar stays as-is */ }
+  };
+
+  // Opens a saved chat (or a blank new one when id is null).
+  const openConversation = async (id: number | null) => {
+    setActiveId(id);
+    if (id === null) { setMessages([]); return; }
     setLoading(true);
     try {
-      const data = await assistantService.getMessages();
-      setMessages(data);
+      setMessages(await assistantService.getMessages(200, id));
     } catch {
-      // Silent - the page just shows the empty state until a retry succeeds.
+      // Silent - the page shows the empty state until a retry succeeds.
     } finally {
       setLoading(false);
     }
   };
 
-  // Load history once on mount.
+  // On mount: load the list and reopen the most recent chat.
   useEffect(() => {
-    fetchHistory();
+    (async () => {
+      try {
+        const list = await assistantService.getConversations();
+        setConversations(list);
+        if (list.length > 0) await openConversation(list[0].id);
+      } catch {
+        // Silent - empty state.
+      } finally {
+        setLoading(false);
+      }
+    })();
   }, []);
+
+  const handleDeleteConversation = async (id: number) => {
+    try {
+      await assistantService.deleteConversation(id);
+      if (activeId === id) { setActiveId(null); setMessages([]); }
+      refreshConversations();
+    } catch { /* leave as-is */ }
+  };
 
   // Keep the newest message in view whenever messages change or a reply is pending.
   useEffect(() => {
@@ -98,8 +123,10 @@ const AssistantPage: React.FC = () => {
     setInput('');
     setSending(true);
     try {
-      const reply = await assistantService.sendMessage(content, scopeCourseId === '' ? null : scopeCourseId);
+      const reply = await assistantService.sendMessage(content, scopeCourseId === '' ? null : scopeCourseId, activeId);
       setMessages((prev) => [...prev, reply]);
+      if (reply.conversation_id) setActiveId(reply.conversation_id);
+      refreshConversations();
     } catch {
       setMessages((prev) => [
         ...prev,
@@ -124,20 +151,6 @@ const AssistantPage: React.FC = () => {
     }
   };
 
-  // "New conversation": deletes stored history on the backend and empties the list.
-  const handleClear = async () => {
-    if (clearing) return;
-    setClearing(true);
-    try {
-      await assistantService.clearMessages();
-      setMessages([]);
-    } catch {
-      // Silent - history stays as-is if the clear request failed.
-    } finally {
-      setClearing(false);
-    }
-  };
-
   return (
     <AppShell roleLabel="AI Assistant" logoIcon={Sparkles} navItems={navItems}>
       <div className="flex items-center justify-between mb-4">
@@ -145,20 +158,33 @@ const AssistantPage: React.FC = () => {
           <h1 className="text-2xl font-bold text-text-primary">AI Assistant</h1>
           <p className="text-text-secondary mt-1 text-sm">Ask questions about your courses, concepts, or anything else.</p>
         </div>
-        {messages.length > 0 && (
-          <button
-            onClick={handleClear}
-            disabled={clearing}
-            className="btn-ghost text-sm disabled:opacity-50"
-            title="Start a new conversation"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            New conversation
-          </button>
-        )}
+        <button onClick={() => openConversation(null)} className="btn-ghost text-sm" title="Start a new conversation">
+          <RotateCcw className="w-3.5 h-3.5" />
+          New chat
+        </button>
       </div>
 
-      <div className="glass-panel rounded-2xl flex flex-col h-[calc(100vh-220px)] min-h-[420px]">
+      <div className="flex gap-4">
+      <aside className="hidden md:flex flex-col w-56 shrink-0 glass-panel rounded-2xl h-[calc(100vh-220px)] min-h-[420px] overflow-y-auto p-2 gap-1">
+        <p className="px-2 pt-1 pb-1 text-[11px] font-bold uppercase tracking-wider text-text-muted">History</p>
+        {conversations.length === 0 && <p className="px-2 text-xs text-text-muted">No saved chats yet.</p>}
+        {conversations.map((c) => (
+          <div key={c.id} className={`group flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm cursor-pointer ${
+            c.id === activeId ? 'bg-primary-muted text-primary font-semibold' : 'text-text-secondary hover:bg-background'
+          }`} onClick={() => openConversation(c.id)}>
+            <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+            <span className="flex-1 truncate" title={c.title}>{c.title}</span>
+            <button
+              onClick={(e) => { e.stopPropagation(); handleDeleteConversation(c.id); }}
+              className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-rose-500"
+              title="Delete chat"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ))}
+      </aside>
+      <div className="glass-panel rounded-2xl flex flex-col flex-1 min-w-0 h-[calc(100vh-220px)] min-h-[420px]">
         {/* Message list */}
         <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 space-y-4">
           {loading ? (
@@ -265,6 +291,7 @@ const AssistantPage: React.FC = () => {
             </button>
           </div>
         </div>
+      </div>
       </div>
     </AppShell>
   );

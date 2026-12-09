@@ -1,12 +1,13 @@
 # AI assistant chat routes (mounted at /assistant): list, send and clear the signed-in user's chat history.
 import logging
-from typing import List
-from fastapi import APIRouter, Depends, Query, status
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
-from app.database.models import ChatMessage, User
-from app.assistant.schemas import ChatMessageCreate, ChatMessageResponse
+from app.database.models import ChatConversation, ChatMessage, User
+from app.assistant.schemas import ChatMessageCreate, ChatMessageResponse, ConversationOut
 from app.assistant.services import generate_assistant_reply, FALLBACK_MESSAGE
 from app.auth.routes import get_current_user
 
@@ -19,15 +20,17 @@ router = APIRouter(prefix="/assistant", tags=["AI Assistant"])
 @router.get("/messages", response_model=List[ChatMessageResponse])
 def list_messages(
     limit: int = Query(default=50, ge=1, le=200),
+    conversation_id: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Oldest-first page of the current user's single ongoing assistant thread
     (most recent `limit` messages)."""
+    q = db.query(ChatMessage).filter(ChatMessage.user_id == current_user.id)
+    if conversation_id is not None:
+        q = q.filter(ChatMessage.conversation_id == conversation_id)
     messages = (
-        db.query(ChatMessage)
-        .filter(ChatMessage.user_id == current_user.id)
-        .order_by(ChatMessage.created_at.desc())
+        q.order_by(ChatMessage.created_at.desc())
         .limit(limit)
         .all()
     )
@@ -47,14 +50,26 @@ def send_message(
     frontend's generic "something went wrong" error either - the user should
     always get an actual reply bubble, even the offline fallback text."""
     try:
+        conversation = None
+        if payload.conversation_id is not None:
+            conversation = db.query(ChatConversation).filter(
+                ChatConversation.id == payload.conversation_id, ChatConversation.user_id == current_user.id).first()
+        if conversation is None:
+            # No (or unknown) chat given: start a new one, titled from the first question.
+            title = " ".join(payload.content.split())
+            conversation = ChatConversation(user_id=current_user.id, title=(title[:50] + ("..." if len(title) > 50 else "")) or "New chat")
+            db.add(conversation)
+            db.commit()
+            db.refresh(conversation)
+
         history = (
             db.query(ChatMessage)
-            .filter(ChatMessage.user_id == current_user.id)
+            .filter(ChatMessage.user_id == current_user.id, ChatMessage.conversation_id == conversation.id)
             .order_by(ChatMessage.created_at.asc())
             .all()
         )
 
-        user_message = ChatMessage(user_id=current_user.id, role="user", content=payload.content)
+        user_message = ChatMessage(user_id=current_user.id, role="user", content=payload.content, conversation_id=conversation.id)
         db.add(user_message)
         db.commit()
         db.refresh(user_message)
@@ -62,13 +77,15 @@ def send_message(
         sources: list = []
         reply_content = generate_assistant_reply(db, current_user, history, payload.content, sources_out=sources, course_id=payload.course_id)
 
-        assistant_message = ChatMessage(user_id=current_user.id, role="assistant", content=reply_content)
+        assistant_message = ChatMessage(user_id=current_user.id, role="assistant", content=reply_content, conversation_id=conversation.id)
         db.add(assistant_message)
+        conversation.updated_at = func.now()
         db.commit()
         db.refresh(assistant_message)
 
         response = ChatMessageResponse.model_validate(assistant_message)
         response.sources = sources
+        response.conversation_id = conversation.id
         return response
     except Exception as e:
         logger.error(f"send_message failed unexpectedly: {str(e)}")
@@ -89,5 +106,38 @@ def clear_messages(
 ):
     """Clears the current user's chat history - a "new conversation" action."""
     db.query(ChatMessage).filter(ChatMessage.user_id == current_user.id).delete(synchronize_session=False)
+    db.query(ChatConversation).filter(ChatConversation.user_id == current_user.id).delete(synchronize_session=False)
+    db.commit()
+    return None
+
+
+@router.get("/conversations", response_model=List[ConversationOut])
+def list_conversations(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The user's saved chats, most recently used first (the history sidebar)."""
+    return (
+        db.query(ChatConversation)
+        .filter(ChatConversation.user_id == current_user.id)
+        .order_by(ChatConversation.updated_at.desc(), ChatConversation.id.desc())
+        .limit(100)
+        .all()
+    )
+
+
+@router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_conversation(
+    conversation_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Deletes one saved chat and its messages (only the owner's)."""
+    conv = db.query(ChatConversation).filter(
+        ChatConversation.id == conversation_id, ChatConversation.user_id == current_user.id).first()
+    if not conv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+    db.query(ChatMessage).filter(ChatMessage.conversation_id == conv.id).delete(synchronize_session=False)
+    db.delete(conv)
     db.commit()
     return None
