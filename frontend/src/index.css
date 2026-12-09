@@ -292,6 +292,8 @@
   background-color: rgb(var(--bg)) !important;
 }
 
+.skill-tree .react-flow__background { background-color: transparent !important; }
+
 .react-flow__controls {
   background: rgb(var(--surface)) !important;
   border: 1px solid rgb(var(--border)) !important;

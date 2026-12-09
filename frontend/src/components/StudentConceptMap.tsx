@@ -3,7 +3,8 @@
 // are drawn as arrows, and a "why you're stuck" list explains weak concepts whose real cause is a
 // weak prerequisite. Data comes from /courses/{id}/adaptive/my-map (own scores only).
 import React, { useEffect, useMemo, useState } from 'react';
-import ReactFlow, { Background, Controls, Handle, Position } from 'reactflow';
+import ReactFlow, { Background, Controls, Handle, Position, getStraightPath } from 'reactflow';
+import type { EdgeProps } from 'reactflow';
 import type { Edge, Node } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { useNavigate } from 'react-router-dom';
@@ -36,7 +37,7 @@ const MapNodeView: React.FC<{ data: { label: string; status: string; rootCause: 
         width: 22, height: 22, borderRadius: '50%', background: c.fill, border: `3px solid ${data.rootCause ? '#c084fc' : c.ring}`,
         boxShadow: data.selected ? '0 0 0 4px rgba(255,255,255,.55)' : c.glow,
       }} />
-      <div style={{ position: 'absolute', top: 26, left: '50%', transform: 'translateX(-50%)', width: 120, textAlign: 'center', fontSize: 11, fontWeight: 600, lineHeight: 1.2, color: data.status === 'untested' ? '#94a3b8' : '#f8fafc' }}>
+      <div style={{ position: 'absolute', top: 26, left: '50%', transform: 'translateX(-50%)', width: 150, textAlign: 'center', fontSize: 14, fontWeight: 700, lineHeight: 1.2, color: data.status === 'untested' ? '#94a3b8' : '#f8fafc' }}>
         {data.label}
       </div>
       <Handle type="target" position={Position.Top} style={{ opacity: 0, top: 11, left: 11 }} />
@@ -45,6 +46,14 @@ const MapNodeView: React.FC<{ data: { label: string; status: string; rootCause: 
   );
 };
 const nodeTypes = { mastery: MapNodeView };
+
+// Own <path>, not react-flow's BaseEdge: the app stylesheet forces every .react-flow__edge-path to the
+// theme colour with !important, which would turn all skill-tree links orange.
+const SkillEdge: React.FC<EdgeProps> = ({ sourceX, sourceY, targetX, targetY, data }) => {
+  const [d] = getStraightPath({ sourceX, sourceY, targetX, targetY });
+  return <path d={d} fill="none" stroke={data.stroke} strokeWidth={data.width} strokeOpacity={data.opacity} strokeDasharray={data.dashed ? '4 5' : undefined} />;
+};
+const edgeTypes = { skill: SkillEdge };
 
 // Radial skill-tree layout: concepts with no prerequisite are the branches around the centre hub; every
 // concept sits on a ring one step further out than its (first) prerequisite, inside that branch's wedge.
@@ -74,7 +83,7 @@ function layout(nodes: MapNode[], edges: { source: string; target: string }[]): 
   const count = (id: string): number => (leaves[id] ??= (children[id] ?? []).reduce((t, c) => t + count(c), 0) || 1);
   roots.forEach(count);
   const pos: Record<string, { x: number; y: number }> = {};
-  const STEP = 170, R0 = 150;
+  const STEP = 230, R0 = 200;
   const place = (id: string, a0: number, a1: number, level: number) => {
     const ang = (a0 + a1) / 2;
     const r = R0 + level * STEP;
@@ -101,7 +110,7 @@ export const StudentConceptMap: React.FC<{ courseId: number }> = ({ courseId }) 
 
   const { rfNodes, rfEdges } = useMemo(() => {
     if (!data) return { rfNodes: [] as Node[], rfEdges: [] as Edge[] };
-    const { pos, roots } = layout(data.nodes, data.edges);
+    const { pos, roots, primary } = layout(data.nodes, data.edges);
     const byId = Object.fromEntries(data.nodes.map((n) => [n.id, n]));
     const rfNodes: Node[] = data.nodes.map((n) => ({
       id: n.id, type: 'mastery', position: pos[n.id] ?? { x: 0, y: 0 }, draggable: false,
@@ -109,12 +118,12 @@ export const StudentConceptMap: React.FC<{ courseId: number }> = ({ courseId }) 
     }));
     rfNodes.push({ id: '__hub__', type: 'mastery', position: { x: -21, y: -21 }, draggable: false, selectable: false, data: { hub: true, label: '', status: 'untested', rootCause: false, selected: false } });
     const lit = (id: string) => byId[id]?.status === 'solid';
-    const edgeStyle = (from: string, to: string) => {
+    const edgeData = (from: string, to: string, primaryEdge: boolean) => {
       const both = (from === '__hub__' || lit(from)) && lit(to);
-      return { stroke: both ? '#facc15' : '#475569', strokeWidth: both ? 2.5 : 1.2, opacity: both ? 0.95 : 0.6 };
+      return { stroke: both ? '#facc15' : '#64748b', width: both ? 2.5 : primaryEdge ? 1.4 : 0.8, opacity: both ? 0.95 : primaryEdge ? 0.7 : 0.25, dashed: !primaryEdge && !both };
     };
-    const rfEdges: Edge[] = data.edges.map((e) => ({ id: `${e.source}->${e.target}`, source: e.source, target: e.target, type: 'straight', style: edgeStyle(e.source, e.target) }));
-    roots.forEach((r) => rfEdges.push({ id: `hub->${r}`, source: '__hub__', target: r, type: 'straight', style: edgeStyle('__hub__', r) }));
+    const rfEdges: Edge[] = data.edges.map((e) => ({ id: `${e.source}->${e.target}`, source: e.source, target: e.target, type: 'skill', data: edgeData(e.source, e.target, primary[e.target] === e.source) }));
+    roots.forEach((r) => rfEdges.push({ id: `hub->${r}`, source: '__hub__', target: r, type: 'skill', data: edgeData('__hub__', r, true) }));
     return { rfNodes, rfEdges };
   }, [data, selected]);
 
@@ -147,10 +156,11 @@ export const StudentConceptMap: React.FC<{ courseId: number }> = ({ courseId }) 
         </div>
       </div>
       <div className="flex flex-1 min-h-0">
-        <div className="flex-1" style={{ background: 'radial-gradient(circle at center,#0f172a,#020617)' }}>
+        <div className="flex-1 skill-tree" style={{ background: 'radial-gradient(circle at center,#0f172a,#020617)' }}>
           <ReactFlow
             nodes={rfNodes}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
             edges={rfEdges}
             fitView
             fitViewOptions={{ padding: 0.15, maxZoom: 1.2 }}
