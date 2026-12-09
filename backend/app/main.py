@@ -224,6 +224,20 @@ app = FastAPI(
 )
 
 
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Last line of defence: any bug that escapes a route becomes a readable JSON error
+    (instead of a bare 500 the browser reports as a network failure) and is logged with
+    its traceback. The server keeps running either way."""
+    import uuid
+    ref = uuid.uuid4().hex[:8]
+    logger.exception("Unhandled error [%s] on %s %s", ref, request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Something went wrong on the server while handling this request. Please try again; if it keeps happening, quote reference {ref}."},
+    )
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     # Custom 422 handler: flattens Pydantic errors into one readable string (details below).
