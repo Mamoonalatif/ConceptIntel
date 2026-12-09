@@ -113,9 +113,19 @@ export const ConceptGames: React.FC<ConceptGamesProps> = ({ courseId, canSolve =
     setError('');
     setNotice('');
     try {
-      const created = await gameService.generate(courseId, { concept_node_id: conceptId, difficulty });
-      setGames((prev) => [created, ...prev]);
-      setNotice(`"${created.title}" is ready to play.`);
+      const queued = await gameService.generateAsync(courseId, { concept_node_id: conceptId, difficulty });
+      // Refresh the list every 12s for up to ~4 min so the finished game appears without a reload.
+      const before = games.length;
+      let tries = 0;
+      const timer = window.setInterval(async () => {
+        tries += 1;
+        try {
+          const latest = await gameService.list(courseId);
+          if (latest.length > before) { setGames(latest); window.clearInterval(timer); }
+        } catch { /* keep trying */ }
+        if (tries >= 20) window.clearInterval(timer);
+      }, 12000);
+      setNotice(`Building a game for "${queued.concept_name}" in the background. It will show up here and you'll get a notification when it's ready - you can leave this page.`);
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not generate a game for this concept.'));
     } finally {

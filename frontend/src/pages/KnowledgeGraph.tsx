@@ -735,7 +735,7 @@ const KnowledgeGraphInner: React.FC = () => {
     setGenBusy(true);
     setGenMsg('');
     try {
-      const created = await contentGenerationService.generate(idNum, {
+      await contentGenerationService.generateAsync(idNum, {
         concept_node_id: popupNode.concept.id,
         concept_name: popupNode.concept.name,
         content_type: genType,
@@ -744,7 +744,7 @@ const KnowledgeGraphInner: React.FC = () => {
       });
       setGenOpen(false);
       setGenTarget('concept');
-      setSuccess(`"${created.title}" generated and waiting for your review.`);
+      setSuccess(`Generating "${popupNode.concept.name}" ${genType} in the background. You can close this graph - it will appear in Content Studio and you'll get a notification when it's ready.`);
     } catch (err) {
       setGenMsg(apiErrorMessage(err, 'Could not generate material for this concept.'));
     } finally {

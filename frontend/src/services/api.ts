@@ -2630,6 +2630,12 @@ export const gameService = {
     const res = await api.post(`/games/course/${courseId}/generate`, data, { timeout: 240000 });
     return res.data;
   },
+  // Queues the game on the server and returns at once; it appears in the course's list and a
+  // notification arrives when done, even if the page is closed.
+  generateAsync: async (courseId: number, data: { concept_node_id: string; difficulty?: 'Easy' | 'Medium' | 'Hard' }): Promise<{ status: string; concept_name: string }> => {
+    const res = await api.post(`/games/course/${courseId}/generate-async`, data);
+    return res.data;
+  },
   // Lists games for a course.
   list: async (courseId: number): Promise<ConceptGame[]> => {
     const res = await api.get(`/games/course/${courseId}`);

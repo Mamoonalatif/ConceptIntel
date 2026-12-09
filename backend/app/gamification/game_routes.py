@@ -51,7 +51,7 @@ import math
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -233,6 +233,72 @@ def generate_game(
     db.commit()
     db.refresh(game)
     return GeneratedGameOut.model_validate(game)
+
+
+def _run_game_job(course_id: int, catalog_id: int, user_id: int, node_id: str, concept_name: str,
+                  description: str, difficulty: str) -> None:
+    """Background worker for generate-async. Owns its own DB session (the request's is
+    closed by the time this runs), saves the game to the library and notifies the
+    requester either way - so the page that asked can be closed without losing anything."""
+    from app.database.connection import SessionLocal
+    from app.notifications.service import create_notification
+    from app.notifications.types import NotificationType
+    db = SessionLocal()
+    try:
+        excerpts = ""
+        try:
+            excerpts = format_excerpts(retrieve_for_concept(db, course_id, concept_name, description))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Retrieval failed for '%s'; generating ungrounded game: %s", concept_name, e)
+        try:
+            result = game_service.generate_concept_game(concept_name, description, difficulty=difficulty, rag_context=excerpts)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Background game generation failed for '%s': %s", concept_name, e)
+            create_notification(db, user_id, NotificationType.CONTENT_GENERATION_READY,
+                                title="Game could not be generated",
+                                message=f'The game for "{concept_name}" failed: {str(e)[:200]} Please try again.',
+                                link="/content-studio", priority="warning")
+            return
+        game = GeneratedGame(
+            course_id=course_id, catalog_id=catalog_id, concept_node_id=node_id, concept_name=concept_name,
+            title=result["title"], game_kind=result["game_kind"], difficulty=difficulty,
+            html_source=result["html"], created_by_student_id=user_id,
+        )
+        db.add(game)
+        db.commit()
+        db.refresh(game)
+        create_notification(db, user_id, NotificationType.CONTENT_GENERATION_READY,
+                            title="Your game is ready",
+                            message=f'"{game.title}" is ready to play in Concept games.',
+                            link="/content-studio")
+    except Exception:  # noqa: BLE001 - a background task must never die silently
+        logger.exception("Game job crashed for '%s'", concept_name)
+    finally:
+        db.close()
+
+
+@router.post("/course/{course_id}/generate-async", status_code=status.HTTP_202_ACCEPTED)
+def generate_game_async(
+    course_id: int,
+    payload: GenerateGameRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Queues the game and returns immediately. The finished game lands in the course's
+    Concept games list and a notification is sent, even if the caller left the page."""
+    course = _get_course_or_404(db, course_id)
+    assert_course_access(db, course, current_user)
+    if not course.catalog_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This course has no catalog entry / concept graph yet.")
+    quota.check_and_increment(db, current_user.id)
+    db.commit()
+    node = _lookup_concept_node(course.catalog_id, payload.concept_node_id)
+    concept_name = node.get("name") or "this concept"
+    difficulty = game_service.normalize_difficulty(payload.difficulty or node.get("difficulty"))
+    background_tasks.add_task(_run_game_job, course_id, course.catalog_id, current_user.id, payload.concept_node_id,
+                              concept_name, node.get("description") or "", difficulty)
+    return {"status": "queued", "concept_name": concept_name}
 
 
 @router.get("/course/{course_id}", response_model=list[GeneratedGameOut])
