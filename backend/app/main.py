@@ -363,6 +363,7 @@ def _start_db_keepalive() -> None:
     # rather than on the first real Google sign-in.
     threading.Thread(target=_prewarm_google_certs_cache, daemon=True).start()
     threading.Thread(target=_prewarm_local_embedding_model, daemon=True).start()
+    threading.Thread(target=_prewarm_concept_graphs, daemon=True).start()
     # Daily teacher-automation job (idempotent, advisory-locked; see app/automation/scheduler.py).
     from app.automation import scheduler as _automation_scheduler
     _automation_scheduler.start()
@@ -370,6 +371,27 @@ def _start_db_keepalive() -> None:
     # start in the same process; the DB unique key guards against other processes.
     from app.notifications.reminders import start_reminder_loop
     start_reminder_loop()
+
+
+def _prewarm_concept_graphs() -> None:
+    """Fetch each course catalog's concept graph once at boot (hosted Neo4j takes 2-10s) so the
+    first student concept map / teacher heatmap after a restart is served from cache."""
+    try:
+        from app.database.connection import SessionLocal
+        from app.database.models import Course
+        from app.adaptive_engine.routes import _fetch_graph
+        db = SessionLocal()
+        try:
+            ids = {cid for (cid,) in db.query(Course.catalog_id).filter(Course.catalog_id.isnot(None)).distinct().all()}
+        finally:
+            db.close()
+        for cid in ids:
+            try:
+                _fetch_graph(cid)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Graph prewarm failed for catalog %s: %s", cid, e)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Graph prewarm skipped: %s", e)
 
 
 def _prewarm_local_embedding_model() -> None:

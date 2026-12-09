@@ -57,27 +57,50 @@ def get_student_revision_plan(
     return adaptive_service.build_revision_plan(db, student_id, course_id, course)
 
 
-_GRAPH_TTL = 60.0
+_GRAPH_TTL = 600.0   # graph edits are rare; a read-only mastery map can be up to 10 min behind
 _graph_cache: dict = {}
+_refreshing: set = set()
+
+
+def _fetch_graph(catalog_id: int) -> dict:
+    graph = neo4j_service.get_catalog_graph(catalog_id, strict=True)
+    if graph.get("nodes"):
+        _graph_cache[catalog_id] = (time.time(), graph)
+    return graph
+
+
+def _refresh_in_background(catalog_id: int) -> None:
+    import threading
+    if catalog_id in _refreshing:
+        return
+    _refreshing.add(catalog_id)
+
+    def run():
+        try:
+            _fetch_graph(catalog_id)
+        except Exception:  # noqa: BLE001 - keep serving the stale copy
+            pass
+        finally:
+            _refreshing.discard(catalog_id)
+    threading.Thread(target=run, daemon=True).start()
 
 
 def _graph_for(course: Course) -> dict:
-    """Catalog graph with a 60s in-process cache: the map/heatmap only read it, and the hosted
-    Neo4j round trip alone can take several seconds."""
+    """Catalog graph, cached (stale-while-revalidate): the hosted Neo4j round trip alone can take
+    10+ seconds, so once a copy exists it is served instantly and refreshed in the background."""
     if not course.catalog_id:
         return {"nodes": [], "edges": []}
     hit = _graph_cache.get(course.catalog_id)
-    if hit and time.time() - hit[0] < _GRAPH_TTL:
+    if hit:
+        if time.time() - hit[0] >= _GRAPH_TTL:
+            _refresh_in_background(course.catalog_id)
         return hit[1]
     try:
         # strict: an unreachable graph database must be an error, not an empty "all grey" map.
-        graph = neo4j_service.get_catalog_graph(course.catalog_id, strict=True)
+        return _fetch_graph(course.catalog_id)
     except Exception:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="The concept graph is temporarily unavailable. Please try again in a moment.")
-    if graph.get("nodes"):
-        _graph_cache[course.catalog_id] = (time.time(), graph)
-    return graph
 
 
 @router.get("/{course_id}/adaptive/my-map")

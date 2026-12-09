@@ -15,7 +15,10 @@ from app.config import settings
 # concurrent page loads from exhausting the pool and timing out real requests.
 engine = create_engine(
     settings.DATABASE_URL,
-    pool_pre_ping=True,  # Automatically checks connections and reconnects if dropped
+    # No blanket pre-ping: against the remote Supabase pooler every round trip is ~0.3-1s, and a ping
+    # on EVERY checkout was a third of each request's cost. The idle-only ping below replaces it.
+    pool_pre_ping=False,
+    pool_recycle=240,
     pool_size=15,
     max_overflow=15,
     # How long a request waits for a pool slot before giving up - the default
@@ -23,6 +26,33 @@ engine = create_engine(
     # then failing outright, instead of failing fast with a clear error.
     pool_timeout=10,
 )
+
+# Ping a pooled connection only if it sat idle for a while (it may have been dropped by the pooler).
+# Hot connections - reused within seconds - skip the extra round trip entirely.
+import time as _time
+from sqlalchemy import event as _event, exc as _exc
+
+IDLE_PING_AFTER_SECONDS = 30
+
+
+@_event.listens_for(engine, "checkin")
+def _stamp_last_used(dbapi_conn, record):
+    record.info["last_used"] = _time.monotonic()
+
+
+@_event.listens_for(engine, "checkout")
+def _ping_if_idle(dbapi_conn, record, proxy):
+    last = record.info.get("last_used")
+    if last is None or _time.monotonic() - last < IDLE_PING_AFTER_SECONDS:
+        return
+    cur = dbapi_conn.cursor()
+    try:
+        cur.execute("SELECT 1")
+    except Exception as exc:  # dropped while idle: make the pool discard it and reconnect
+        raise _exc.DisconnectionError() from exc
+    finally:
+        cur.close()
+
 
 # Session factory (each request gets its own session; commits are explicit)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
