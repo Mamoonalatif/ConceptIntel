@@ -1,4 +1,5 @@
 import pytest
+from datetime import date, timedelta
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -25,6 +26,8 @@ app.dependency_overrides[get_db] = override_get_db
 
 @pytest.fixture(autouse=True)
 def setup_db():
+    # Start clean: a previous interrupted run can leave rows in test.db (UNIQUE users.email errors).
+    Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
     
@@ -52,7 +55,9 @@ def setup_db():
     Base.metadata.drop_all(bind=engine)
 
 
-def test_register_user():
+def test_register_user(monkeypatch):
+    # Never touch the real Supabase project from a unit test (it 422s on a repeat email).
+    monkeypatch.setattr("app.auth.routes.is_supabase_auth_configured", lambda: False)
     client = TestClient(app)
     response = client.post(
         "/api/auth/register",
@@ -99,10 +104,11 @@ def test_course_creation():
             "catalog_id": catalog_entry.id,
             "semester": "Spring 2026",
             "description": "Fundamental course covering limits derivatives and integration concepts for engineering students.",
-            "enrollment_start": "2026-08-01",
-            "enrollment_end": "2026-08-15",
-            "start_date": "2026-08-15",
-            "end_date": "2026-12-15",
+            # Relative to today so the "must not be in the past" rule never ages the test out.
+            "enrollment_start": str(date.today() + timedelta(days=1)),
+            "enrollment_end": str(date.today() + timedelta(days=15)),
+            "start_date": str(date.today() + timedelta(days=15)),
+            "end_date": str(date.today() + timedelta(days=120)),
             "max_students": 30
         },
         headers=headers

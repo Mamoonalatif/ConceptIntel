@@ -41,6 +41,6 @@ export function useAutoRefresh(fetchFn: () => void, intervalMs: number = 15000) 
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [intervalMs]);
 }

@@ -144,7 +144,7 @@ const CourseCoordinatorDashboard: React.FC = () => {
     try {
       const data = await courseService.getAll();
       setCourses(data);
-    } catch (err: any) {
+    } catch {
       if (!silent) setError('Failed to load courses. Verify API connection.');
     } finally {
       if (!silent) setLoading(false);
@@ -157,7 +157,7 @@ const CourseCoordinatorDashboard: React.FC = () => {
     try {
       const data = await graphService.listPendingRevisions();
       setPendingRevisions(data);
-    } catch (err: any) {
+    } catch {
       setError('Failed to load pending graph revisions.');
     } finally {
       setLoadingRevisions(false);
@@ -170,7 +170,7 @@ const CourseCoordinatorDashboard: React.FC = () => {
     try {
       const data = await graphService.listPendingEditProposals();
       setPendingEditProposals(data);
-    } catch (err: any) {
+    } catch {
       setError('Failed to load pending manual edits.');
     } finally {
       setLoadingEditProposals(false);

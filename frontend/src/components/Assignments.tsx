@@ -989,7 +989,7 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
                           const mine = item.my_submission;
                           const pastDue = !!item.due_date && parseUtc(item.due_date).getTime() < Date.now();
                           // Work can be changed until the deadline, and never after it has been graded and returned.
-                          const canChange = !!mine ? (mine.grade_status !== 'Approved' && !pastDue) : true;
+                          const canChange = mine ? (mine.grade_status !== 'Approved' && !pastDue) : true;
                           const showBox = !mine || resubmitOpenId === item.id;
                           const mode = submitMode[item.id] || 'file';
                           const draftText = textDrafts[item.id] || '';

@@ -61,7 +61,7 @@ const AnalyticsDashboard: React.FC = () => {
       .then(setPlatform)
       .catch((err) => setError(apiErrorMessage(err, 'Failed to load platform analytics.')))
       .finally(() => setPlatformLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [isAdmin]);
 
   // Load the picker's course list (teachers see their own; oversight roles see

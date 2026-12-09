@@ -113,7 +113,7 @@ const ProgramCoordinatorDashboard: React.FC = () => {
         })
       );
       setCoordinatorsByCourse(Object.fromEntries(coordResults));
-    } catch (err: any) {
+    } catch {
       if (!silent) setError('Failed to load catalog/courses. Verify API connection.');
     } finally {
       if (!silent) setLoading(false);
@@ -128,7 +128,7 @@ const ProgramCoordinatorDashboard: React.FC = () => {
       const data = await adminService.listCoordinatorEligibleUsers();
       setStaffOptions(data);
       setStaffPickerError('');
-    } catch (err: any) {
+    } catch {
       setStaffOptions([]);
       setStaffPickerError('Failed to load user list for the picker. Enter a user ID manually below to assign.');
     }

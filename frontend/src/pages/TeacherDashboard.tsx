@@ -80,7 +80,7 @@ const TeacherDashboard: React.FC = () => {
       if (!silent) setLoading(true);
       const data = await courseService.getTeacherCourses();
       setCourses(data);
-    } catch (err: any) {
+    } catch {
       if (!silent) setError('Failed to fetch courses. Verify API connection.');
     } finally {
       if (!silent) setLoading(false);
@@ -92,7 +92,7 @@ const TeacherDashboard: React.FC = () => {
     try {
       const data = await courseService.getCatalog();
       setCatalog(data);
-    } catch (err: any) {
+    } catch {
       setError('Failed to fetch course catalog. Verify API connection.');
     }
   };

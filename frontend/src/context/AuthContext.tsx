@@ -245,7 +245,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
     initAuth();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [token]);
 
   // The other side of the handshake: answer newly-opened tabs, and keep logout in
@@ -294,7 +294,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const onSessionExpired = () => logout();
     window.addEventListener('conceptintel:session-expired', onSessionExpired);
     return () => window.removeEventListener('conceptintel:session-expired', onSessionExpired);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, []);
 
   // Deliberately does NOT touch isLoading below - that flag means "still checking

@@ -57,7 +57,7 @@ const StudentDashboard: React.FC = () => {
       if (!silent) setLoading(true);
       const data = await enrollmentService.getMyCourses();
       setEnrollments(data);
-    } catch (err: any) {
+    } catch {
       if (!silent) setError('Failed to fetch enrollment roster.');
     } finally {
       if (!silent) setLoading(false);

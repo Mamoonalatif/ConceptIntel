@@ -23,6 +23,8 @@ app.dependency_overrides[get_db] = override_get_db
 
 @pytest.fixture(autouse=True)
 def setup_db():
+    # Start clean: a previous interrupted run can leave rows in test.db (UNIQUE users.email errors).
+    Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
     
@@ -84,7 +86,7 @@ def test_upload_file_invalid_type():
     file_content = b"\x89PNG\r\n\x1a\n"
     response = client.post(
         "/api/files/upload/1",
-        files={"file": ("chart.png", file_content, "image/png")},
+        files={"file": ("setup.exe", file_content, "application/octet-stream")},
         headers=headers
     )
     assert response.status_code == 400

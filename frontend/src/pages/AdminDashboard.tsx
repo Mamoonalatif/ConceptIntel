@@ -181,7 +181,7 @@ const AdminDashboard: React.FC = () => {
         roleParam || userRoleFilter ? { role: roleParam || userRoleFilter } : undefined
       );
       setUsers(data);
-    } catch (err: any) {
+    } catch {
       if (!silent) setError('Failed to fetch user directory.');
     } finally {
       if (!silent) setUsersLoading(false);
@@ -207,7 +207,7 @@ const AdminDashboard: React.FC = () => {
       if (!silent) setStaffLoading(true);
       const data = await adminService.listStaffByAuthority();
       setStaff(data);
-    } catch (err: any) {
+    } catch {
       if (!silent) setError('Failed to fetch staff accounts. Verify API connection.');
     } finally {
       if (!silent) setStaffLoading(false);
@@ -220,7 +220,7 @@ const AdminDashboard: React.FC = () => {
       if (!silent) setProgramsLoading(true);
       const data = await programService.list();
       setPrograms(data);
-    } catch (err: any) {
+    } catch {
       if (!silent) setError('Failed to fetch programs. Verify API connection.');
     } finally {
       if (!silent) setProgramsLoading(false);
@@ -233,7 +233,7 @@ const AdminDashboard: React.FC = () => {
       if (!silent) setLoading(true);
       const data = await adminService.listTeacherRequests();
       setRequests(data);
-    } catch (err: any) {
+    } catch {
       if (!silent) setError('Failed to fetch teacher requests. Verify API connection.');
     } finally {
       if (!silent) setLoading(false);
@@ -515,7 +515,7 @@ const AdminDashboard: React.FC = () => {
       document.body.appendChild(link);
       link.click();
       link.remove();
-    } catch (err: any) {
+    } catch {
       setError('Failed to export CSV file.');
     } finally {
       setExportingCsv(false);
