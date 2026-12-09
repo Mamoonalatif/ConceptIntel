@@ -190,7 +190,19 @@ This is the part most often got wrong. Read it carefully.
 15. Assign importance_score from 1 (minor) to 10 (foundational/critical) based on how
     central the concept is. A concept that many others depend on scores high.
 16. difficulty is the difficulty FOR A STUDENT of this course: Easy, Medium or Hard.
-17. If teacher-provided context/instructions are given, follow them (e.g. "these are
+17. DIFFICULTY RULES (checked automatically afterwards):
+    - Use the FULL range. In any chunk with 4+ concepts, introductory/definitional ideas are
+      Easy, ideas that combine or apply them are Medium, and multi-step, abstract or
+      design-level ideas are Hard. Do not label everything Easy.
+    - A concept can never be EASIER than a concept it lists as a prerequisite.
+    - A prerequisite must be something you must understand BEFORE the concept. Do NOT
+      make an umbrella topic (a whole language, tool or field, e.g. "C++ Programming
+      Language") a prerequisite of its own parts (e.g. "Operators"): parts belong INSIDE
+      the topic, they are not unlocked by it. Link parts to the parts they truly need.
+    - A broad concept and its specific instance (e.g. "Programming Languages" vs "C++
+      Programming Language") are two concepts only if each has a clearly different
+      description; otherwise keep the more specific, course-relevant one.
+18. If teacher-provided context/instructions are given, follow them (e.g. "these are
     CLOs, treat as authoritative outcomes" or "focus only on chapters 3-5").
 {course_outline_block}{existing_concepts_block}
 === FINAL SELF-CHECK - DO THIS BEFORE YOU RESPOND ===
@@ -349,7 +361,7 @@ def _reasoning_extra_body() -> dict:
     not assumed. Every call site must build extra_body through this helper instead
     of hardcoding the literal dict, so GEMINI_DIRECT doesn't break every single one
     of them at once."""
-    if settings.GEMINI_DIRECT:
+    if settings.GEMINI_DIRECT or "fireworks.ai" in (settings.OPENROUTER_BASE_URL or ""):
         return {}
     return {"reasoning": {"exclude": True}}
 
@@ -572,7 +584,34 @@ def _sanitize_extraction(data: Dict[str, Any]) -> Dict[str, Any]:
         seen[key] = entry
         kept.append(entry)
 
+    _enforce_difficulty(kept)
     return {"concepts": kept}
+
+
+_DIFF_RANK = {"easy": 1, "medium": 2, "hard": 3}
+_DIFF_NAME = {1: "Easy", 2: "Medium", 3: "Hard"}
+
+
+def _enforce_difficulty(concepts: List[Dict[str, Any]]) -> None:
+    """Deterministic fix for 'prerequisite harder than the concept it unlocks'.
+
+    Normalizes every difficulty to Easy/Medium/Hard (unknown -> Medium), then raises a
+    dependent concept to at least its prerequisite's level - a concept cannot be easier
+    than what it requires. Only edges inside this response are visible here; the
+    repair script (scripts/fix_graph.py) applies the same rule to whole stored graphs."""
+    by_key = {_dedup_key(c["name"]): c for c in concepts}
+    for c in concepts:
+        c["difficulty"] = _DIFF_NAME[_DIFF_RANK.get(str(c.get("difficulty") or "").strip().lower(), 2)]
+    for _ in range(len(concepts)):  # fixed-point; bounded so a cycle can never loop forever
+        changed = False
+        for c in concepts:
+            for pn in c.get("prerequisites", []):
+                pre = by_key.get(_dedup_key(pn))
+                if pre and _DIFF_RANK[pre["difficulty"].lower()] > _DIFF_RANK[c["difficulty"].lower()]:
+                    c["difficulty"] = pre["difficulty"]
+                    changed = True
+        if not changed:
+            break
 
 
 @trace_ai_call("concept-extraction")

@@ -117,6 +117,9 @@ class Settings:
     # FIREWORKS_GAME_MODEL first and Gemini becomes the fallback chain.
     FIREWORKS_API_KEY: str = os.getenv("FIREWORKS_API_KEY", "")
     FIREWORKS_BASE_URL: str = os.getenv("FIREWORKS_BASE_URL", "https://api.fireworks.ai/inference/v1")
+    # General model for everything except games (extraction, grading, quizzes, assistant, schedules...).
+    FIREWORKS_MODEL: str = os.getenv("FIREWORKS_MODEL", "accounts/fireworks/models/llama-v3p3-70b-instruct")
+    FIREWORKS_VISION_MODEL: str = os.getenv("FIREWORKS_VISION_MODEL", "accounts/fireworks/models/qwen2p5-vl-32b-instruct")
     FIREWORKS_GAME_MODEL: str = os.getenv("FIREWORKS_GAME_MODEL", "accounts/fireworks/models/qwen3-coder-480b-a35b-instruct")
     GAME_FALLBACK_MODELS: str = os.getenv("GAME_FALLBACK_MODELS", "gemini-3.5-flash,gemini-3-flash-preview,gemini-2.5-flash,gemini-3.6-flash,gemini-3.7-flash,gemini-3.8-flash,gemini-flash-latest,gemini-3.1-flash-lite")
 
@@ -237,3 +240,15 @@ class Settings:
 
 # Single shared instance: other modules import it via "from app.config import settings".
 settings = Settings()
+
+# Fireworks AI takes over EVERY AI module when its key is set: the shared OpenAI-compatible client
+# factory (generation_service._get_client), grading, quizzes, graph extraction, schedules, image
+# captioning and the assistant all read these settings, so repointing them here is the one switch.
+# Embeddings stay local on purpose (the pgvector column width is fixed; changing model = re-embed).
+if settings.FIREWORKS_API_KEY and not settings.FIREWORKS_API_KEY.startswith("your_"):
+    settings.GEMINI_DIRECT = False
+    settings.OPENROUTER_API_KEY = settings.FIREWORKS_API_KEY
+    settings.OPENROUTER_BASE_URL = settings.FIREWORKS_BASE_URL
+    settings.GENERATION_MODEL = settings.FIREWORKS_MODEL
+    settings.VISION_MODEL = settings.FIREWORKS_VISION_MODEL
+    settings.AI_PROVIDER = "openrouter"

@@ -89,6 +89,23 @@ def main():
             inv.append((names[e["source"]], names[e["target"]]))
     print("Difficulty inversions (prerequisite harder than dependent):", inv or "none")
 
+    # Grounding: is each concept actually mentioned in the course's uploaded material?
+    try:
+        from sqlalchemy import func
+        from app.database.connection import SessionLocal
+        from app.database.models import ContentChunk, Course
+        db = SessionLocal()
+        cids = [c.id for c in db.query(Course).filter(Course.catalog_id == args.catalog).all()]
+        text = " ".join(t.lower() for (t,) in db.query(ContentChunk.text).filter(ContentChunk.course_id.in_(cids)).all()) if cids else ""
+        if text:
+            ungrounded = [names[i] for i in names if not any(w in text for w in [names[i].lower()] + [x for x in names[i].lower().split() if len(x) > 6])]
+            print(f"Not found in course material ({len(ungrounded)}/{len(names)}):", ungrounded or "none")
+        else:
+            print("Grounding: no uploaded course material to compare against.")
+        db.close()
+    except Exception as exc:  # noqa: BLE001
+        print("Grounding check skipped:", exc)
+
     out = Path(__file__).resolve().parent.parent / "benchmarks" / f"graph_rating_sheet_catalog{args.catalog}.csv"
     out.parent.mkdir(exist_ok=True)
     with out.open("w", newline="", encoding="utf-8") as f:
