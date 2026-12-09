@@ -230,6 +230,11 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     (instead of a bare 500 the browser reports as a network failure) and is logged with
     its traceback. The server keeps running either way."""
     import uuid
+    # The browser closed the connection (navigated away / cancelled a request) while we were
+    # replying. Nothing is broken and nobody is listening - don't log a scary traceback.
+    if type(exc).__name__ in ("ClientDisconnected", "ClosedResourceError", "BrokenResourceError", "EndOfStream"):
+        logger.debug("Client disconnected during %s %s", request.method, request.url.path)
+        return JSONResponse(status_code=499, content={"detail": "Client closed the request."})
     ref = uuid.uuid4().hex[:8]
     logger.exception("Unhandled error [%s] on %s %s", ref, request.method, request.url.path)
     return JSONResponse(
