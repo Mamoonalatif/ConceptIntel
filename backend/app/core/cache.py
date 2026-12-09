@@ -18,12 +18,19 @@ class RedisCache:
     cost-savings until Redis is actually running."""
 
     def __init__(self):
-        """Try to connect to Redis and ping it; on any failure leave client as None."""
+        """Connect to Redis in a background thread. The app does NOT wait for it: a remote Redis can
+        take 20s+ to answer the first ping, which used to hold up every server start. Until the ping
+        succeeds client stays None and the cache behaves as a no-op (every get misses)."""
+        import threading
         self.client: Optional[redis.Redis] = None
+        threading.Thread(target=self._connect, daemon=True).start()
+
+    def _connect(self) -> None:
         try:
-            self.client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
-            self.client.ping()
-            logger.info("Connected to Redis at %s", settings.REDIS_URL)
+            client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+            client.ping()
+            self.client = client
+            logger.info("Connected to Redis.")
         except Exception as e:
             logger.warning("Redis unavailable (%s) - caching disabled, running without it.", str(e))
             self.client = None

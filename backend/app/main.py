@@ -90,9 +90,49 @@ if not (settings.AWS_ACCESS_KEY_ID and settings.AWS_SECRET_ACCESS_KEY and settin
         "or redeploy. Set SUPABASE_URL+SUPABASE_KEY (or AWS_*) before going live."
     )
 
+# FAST PATH: the schema work below costs one database round trip per table/column/index. Against a
+# remote database (~1s each) that is several MINUTES of boot during which the API looks dead, and
+# every auto-reload repeats it. A one-row stamp (hash of the model tables+columns plus the revision
+# below) lets an up-to-date database skip all of it with a single query. Bump
+# _STARTUP_SCHEMA_REV whenever you add a hand-written ALTER to the block below.
+_STARTUP_SCHEMA_REV = "2026-12-09-a"
+
+
+class _SchemaUpToDate(Exception):
+    """Control flow only: the stored stamp matches, skip the slow schema block."""
+
+
+def _schema_signature() -> str:
+    import hashlib
+    parts = [_STARTUP_SCHEMA_REV]
+    for t in sorted(models.Base.metadata.tables.values(), key=lambda x: x.name):
+        parts.append(t.name + ":" + ",".join(sorted(c.name for c in t.columns)))
+        parts.append(",".join(sorted(i.name or "" for i in t.indexes)))
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:32]
+
+
+def _stored_schema_signature():
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(text("SELECT sig FROM conceptintel_schema_stamp LIMIT 1")).first()
+            return row[0] if row else None
+    except Exception:  # noqa: BLE001 - table missing on first run
+        return None
+
+
+def _write_schema_signature(sig: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS conceptintel_schema_stamp (sig VARCHAR(64) NOT NULL)"))
+        conn.execute(text("DELETE FROM conceptintel_schema_stamp"))
+        conn.execute(text("INSERT INTO conceptintel_schema_stamp (sig) VALUES (:s)"), {"s": sig})
+
+
 # Startup step 1: create the PostgreSQL tables (and pgvector extension) if missing
 # Wrapped in try-except so app can still boot even if DB is temporarily unavailable
+_SIG = _schema_signature()
 try:
+    if _stored_schema_signature() == _SIG:
+        raise _SchemaUpToDate()
     # ContentChunk.embedding is a pgvector column - the `vector` type must exist in
     # this Postgres database before create_all() can create that table. Supabase
     # ships the extension but it must be enabled per-project; this makes that
@@ -148,7 +188,10 @@ try:
             if _index.name and _index.name not in _existing_indexes:
                 _index.create(bind=engine, checkfirst=True)
                 logger.info(f"Created missing index {_index.name}")
+    _write_schema_signature(_SIG)
     logger.info("Database tables created/verified successfully.")
+except _SchemaUpToDate:
+    logger.info("Database schema stamp matches - skipped table/index checks.")
 except Exception as e:
     logger.error(f"WARNING: Could not create database tables: {e}")
     logger.error("Ensure PostgreSQL is running and DATABASE_URL in .env is correct.")
