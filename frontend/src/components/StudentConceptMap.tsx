@@ -3,7 +3,7 @@
 // are drawn as arrows, and a "why you're stuck" list explains weak concepts whose real cause is a
 // weak prerequisite. Data comes from /courses/{id}/adaptive/my-map (own scores only).
 import React, { useEffect, useMemo, useState } from 'react';
-import ReactFlow, { Background, Controls, Handle, MarkerType, Position } from 'reactflow';
+import ReactFlow, { Background, Controls, Handle, Position } from 'reactflow';
 import type { Edge, Node } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { useNavigate } from 'react-router-dom';
@@ -12,55 +12,81 @@ import { adaptiveEngineService } from '../services/api';
 import type { StudentMap, MapNode } from '../services/api';
 import { apiErrorMessage } from '../lib/apiError';
 
-const COLORS: Record<string, { bg: string; border: string; label: string }> = {
-  untested: { bg: '#f1f5f9', border: '#94a3b8', label: 'Not assessed yet' },
-  struggling: { bg: '#fee2e2', border: '#ef4444', label: 'Struggling (< 40)' },
-  developing: { bg: '#fef3c7', border: '#f59e0b', label: 'Developing (40-64)' },
-  solid: { bg: '#dcfce7', border: '#22c55e', label: 'Solid (65+)' },
+const COLORS: Record<string, { fill: string; ring: string; glow: string; label: string }> = {
+  untested: { fill: '#1e293b', ring: '#64748b', glow: 'none', label: 'Not assessed yet' },
+  struggling: { fill: '#450a0a', ring: '#ef4444', glow: '0 0 14px #ef4444aa', label: 'Not mastered (< 40)' },
+  developing: { fill: '#451a03', ring: '#f59e0b', glow: '0 0 14px #f59e0baa', label: 'Developing (40-64)' },
+  solid: { fill: '#422006', ring: '#fde047', glow: '0 0 18px #facc15cc', label: 'Mastered (65+)' },
 };
 
-// Custom node: the app's global stylesheet overrides the default react-flow node box, so the
-// mastery colour is drawn on our own inner div instead.
-const MapNodeView: React.FC<{ data: { label: string; bg: string; border: string; borderWidth: number; selected: boolean } }> = ({ data }) => (
-  <div
-    style={{
-      background: data.bg, border: `${data.borderWidth}px solid ${data.border}`, borderRadius: 12, padding: '8px 10px',
-      fontSize: 12, fontWeight: 600, width: 180, color: '#1f2937', textAlign: 'center',
-      boxShadow: data.selected ? '0 0 0 3px rgba(249,115,22,.5)' : undefined,
-    }}
-  >
-    <Handle type="target" position={Position.Top} style={{ opacity: 0 }} />
-    {data.label}
-    <Handle type="source" position={Position.Bottom} style={{ opacity: 0 }} />
-  </div>
-);
+// Skill-tree node: a glowing ring (gold = mastered, amber = developing, red = not mastered, dim = unassessed)
+// with the concept name underneath. Drawn on our own div because the app stylesheet overrides react-flow nodes.
+const MapNodeView: React.FC<{ data: { label: string; status: string; rootCause: boolean; selected: boolean; hub?: boolean } }> = ({ data }) => {
+  if (data.hub) {
+    return (
+      <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'radial-gradient(#6d28d9,#1e1b4b)', border: '3px solid #a78bfa', boxShadow: '0 0 28px #8b5cf6aa', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ede9fe', fontSize: 22 }}>
+        ✦<Handle type="source" position={Position.Bottom} style={{ opacity: 0 }} />
+      </div>
+    );
+  }
+  const c = COLORS[data.status];
+  return (
+    <div style={{ width: 22, height: 22, position: 'relative' }}>
+      <div style={{
+        width: 22, height: 22, borderRadius: '50%', background: c.fill, border: `3px solid ${data.rootCause ? '#c084fc' : c.ring}`,
+        boxShadow: data.selected ? '0 0 0 4px rgba(255,255,255,.55)' : c.glow,
+      }} />
+      <div style={{ position: 'absolute', top: 26, left: '50%', transform: 'translateX(-50%)', width: 120, textAlign: 'center', fontSize: 11, fontWeight: 600, lineHeight: 1.2, color: data.status === 'untested' ? '#94a3b8' : '#f8fafc' }}>
+        {data.label}
+      </div>
+      <Handle type="target" position={Position.Top} style={{ opacity: 0, top: 11, left: 11 }} />
+      <Handle type="source" position={Position.Bottom} style={{ opacity: 0, top: 11, left: 11, bottom: 'auto' }} />
+    </div>
+  );
+};
 const nodeTypes = { mastery: MapNodeView };
 
-// Layer = longest prerequisite chain above the concept, so prerequisites sit above what they unlock.
-function layout(nodes: MapNode[], edges: { source: string; target: string }[]): Record<string, { x: number; y: number }> {
+// Radial skill-tree layout: concepts with no prerequisite are the branches around the centre hub; every
+// concept sits on a ring one step further out than its (first) prerequisite, inside that branch's wedge.
+function layout(nodes: MapNode[], edges: { source: string; target: string }[]): { pos: Record<string, { x: number; y: number }>; roots: string[]; primary: Record<string, string> } {
+  const ids = new Set(nodes.map((n) => n.id));
   const parents: Record<string, string[]> = {};
-  edges.forEach((e) => { (parents[e.target] ||= []).push(e.source); });
-  const level: Record<string, number> = {};
-  const depth = (id: string, seen: Set<string>): number => {
-    if (level[id] !== undefined) return level[id];
+  edges.forEach((e) => { if (ids.has(e.source) && ids.has(e.target) && e.source !== e.target) (parents[e.target] ||= []).push(e.source); });
+  // Depth guard against cycles: a parent only counts if it is strictly shallower.
+  const depth: Record<string, number> = {};
+  const calc = (id: string, seen: Set<string>): number => {
+    if (depth[id] !== undefined) return depth[id];
     if (seen.has(id)) return 0;
     seen.add(id);
     const ps = parents[id] ?? [];
-    level[id] = ps.length ? 1 + Math.max(...ps.map((p) => depth(p, seen))) : 0;
-    return level[id];
+    depth[id] = ps.length ? 1 + Math.max(...ps.map((p) => calc(p, seen))) : 0;
+    return depth[id];
   };
-  nodes.forEach((n) => depth(n.id, new Set()));
-  // Wide layers wrap into rows of PER_ROW so the map stays readable instead of one 3000px line.
-  const PER_ROW = 6;
-  const byLevel: Record<number, MapNode[]> = {};
-  nodes.forEach((n) => { (byLevel[level[n.id] ?? 0] ||= []).push(n); });
-  const pos: Record<string, { x: number; y: number }> = {};
-  let y = 0;
-  Object.keys(byLevel).map(Number).sort((p, q) => p - q).forEach((l) => {
-    byLevel[l].forEach((n, i) => { pos[n.id] = { x: (i % PER_ROW) * 230, y: y + Math.floor(i / PER_ROW) * 80 }; });
-    y += Math.ceil(byLevel[l].length / PER_ROW) * 80 + 60;
+  nodes.forEach((n) => calc(n.id, new Set()));
+  const primary: Record<string, string> = {};
+  const children: Record<string, string[]> = {};
+  const roots: string[] = [];
+  nodes.forEach((n) => {
+    const ps = (parents[n.id] ?? []).filter((p) => depth[p] < depth[n.id]);
+    if (ps.length) { primary[n.id] = ps[0]; (children[ps[0]] ||= []).push(n.id); } else roots.push(n.id);
   });
-  return pos;
+  const leaves: Record<string, number> = {};
+  const count = (id: string): number => (leaves[id] ??= (children[id] ?? []).reduce((t, c) => t + count(c), 0) || 1);
+  roots.forEach(count);
+  const pos: Record<string, { x: number; y: number }> = {};
+  const STEP = 170, R0 = 150;
+  const place = (id: string, a0: number, a1: number, level: number) => {
+    const ang = (a0 + a1) / 2;
+    const r = R0 + level * STEP;
+    pos[id] = { x: Math.cos(ang) * r, y: Math.sin(ang) * r };
+    let cur = a0;
+    const total = (children[id] ?? []).reduce((t, c) => t + leaves[c], 0);
+    (children[id] ?? []).forEach((c) => { const span = ((a1 - a0) * leaves[c]) / total; place(c, cur, cur + span, level + 1); cur += span; });
+  };
+  const totalLeaves = roots.reduce((t, r) => t + leaves[r], 0) || 1;
+  let cur = -Math.PI / 2;
+  roots.forEach((r) => { const span = (2 * Math.PI * leaves[r]) / totalLeaves; place(r, cur, cur + span, 0); cur += span; });
+  return { pos, roots, primary };
 }
 
 export const StudentConceptMap: React.FC<{ courseId: number }> = ({ courseId }) => {
@@ -75,29 +101,23 @@ export const StudentConceptMap: React.FC<{ courseId: number }> = ({ courseId }) 
 
   const { rfNodes, rfEdges } = useMemo(() => {
     if (!data) return { rfNodes: [] as Node[], rfEdges: [] as Edge[] };
-    const pos = layout(data.nodes, data.edges);
-    const rfNodes: Node[] = data.nodes.map((n) => {
-      const c = COLORS[n.status];
-      return {
-        id: n.id,
-        type: 'mastery',
-        position: pos[n.id],
-        draggable: false,
-        data: {
-          label: `${n.name}${n.mastery !== null ? ` · ${Math.round(n.mastery)}` : ''}`,
-          bg: c.bg, border: n.is_root_cause ? '#7c3aed' : c.border, borderWidth: n.is_root_cause ? 3 : 1.5,
-          selected: selected?.id === n.id,
-        },
-      };
-    });
-    const rfEdges: Edge[] = data.edges.map((e) => ({
-      id: `${e.source}->${e.target}`, source: e.source, target: e.target,
-      type: 'smoothstep', markerStart: { type: MarkerType.ArrowClosed, color: '#94a3b8' }, style: { stroke: '#94a3b8', strokeWidth: 1.2, opacity: 0.35 },
+    const { pos, roots } = layout(data.nodes, data.edges);
+    const byId = Object.fromEntries(data.nodes.map((n) => [n.id, n]));
+    const rfNodes: Node[] = data.nodes.map((n) => ({
+      id: n.id, type: 'mastery', position: pos[n.id] ?? { x: 0, y: 0 }, draggable: false,
+      data: { label: n.name, status: n.status, rootCause: !!n.is_root_cause, selected: selected?.id === n.id },
     }));
+    rfNodes.push({ id: '__hub__', type: 'mastery', position: { x: -21, y: -21 }, draggable: false, selectable: false, data: { hub: true, label: '', status: 'untested', rootCause: false, selected: false } });
+    const lit = (id: string) => byId[id]?.status === 'solid';
+    const edgeStyle = (from: string, to: string) => {
+      const both = (from === '__hub__' || lit(from)) && lit(to);
+      return { stroke: both ? '#facc15' : '#475569', strokeWidth: both ? 2.5 : 1.2, opacity: both ? 0.95 : 0.6 };
+    };
+    const rfEdges: Edge[] = data.edges.map((e) => ({ id: `${e.source}->${e.target}`, source: e.source, target: e.target, type: 'straight', style: edgeStyle(e.source, e.target) }));
+    roots.forEach((r) => rfEdges.push({ id: `hub->${r}`, source: '__hub__', target: r, type: 'straight', style: edgeStyle('__hub__', r) }));
     return { rfNodes, rfEdges };
   }, [data, selected]);
 
-  const assessedIds = new Set((data?.nodes ?? []).filter((n) => n.mastery !== null).map((n) => n.id));
   const back = () => navigate(`/course/${courseId}`);
   if (error) return <div className="p-6 text-sm text-rose-600">{error}</div>;
   if (!data) return <div className="p-6 text-sm text-text-muted">Loading your concept map…</div>;
@@ -118,28 +138,28 @@ export const StudentConceptMap: React.FC<{ courseId: number }> = ({ courseId }) 
         <div className="ml-auto hidden md:flex items-center gap-3 text-[11px] text-text-secondary">
           {Object.values(COLORS).map((c) => (
             <span key={c.label} className="inline-flex items-center gap-1">
-              <span className="w-3 h-3 rounded" style={{ background: c.bg, border: `1.5px solid ${c.border}` }} /> {c.label}
+              <span className="w-3 h-3 rounded" style={{ background: c.fill, border: `2px solid ${c.ring}` }} /> {c.label}
             </span>
           ))}
           <span className="inline-flex items-center gap-1">
-            <span className="w-3 h-3 rounded" style={{ border: '3px solid #7c3aed' }} /> Root cause
+            <span className="w-3 h-3 rounded" style={{ border: '3px solid #7c3aed' }} /> Root cause (purple ring)
           </span>
         </div>
       </div>
       <div className="flex flex-1 min-h-0">
-        <div className="flex-1">
+        <div className="flex-1" style={{ background: 'radial-gradient(circle at center,#0f172a,#020617)' }}>
           <ReactFlow
             nodes={rfNodes}
             nodeTypes={nodeTypes}
             edges={rfEdges}
             fitView
-            fitViewOptions={{ nodes: rfNodes.filter((n) => assessedIds.has(n.id)).length ? rfNodes.filter((n) => assessedIds.has(n.id)) : undefined, padding: 0.5, maxZoom: 1 }}
+            fitViewOptions={{ padding: 0.15, maxZoom: 1.2 }}
             minZoom={0.1}
             nodesConnectable={false}
             onNodeClick={(_, n) => setSelected(data.nodes.find((x) => x.id === n.id) ?? null)}
             onPaneClick={() => setSelected(null)}
           >
-            <Background />
+            <Background color="#1e293b" gap={28} />
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>

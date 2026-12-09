@@ -113,6 +113,11 @@ class Settings:
     # Model that writes concept games first. Games are long, self-contained HTML/CSS/JS programs,
     # so a full model beats the lighter GENERATION_MODEL (which produced thin, button-less games).
     GAME_MODEL: str = os.getenv("GAME_MODEL", "gemini-3.5-flash")
+    # Fireworks AI (OpenAI-compatible). When FIREWORKS_API_KEY is set, animated games are written by
+    # FIREWORKS_GAME_MODEL first and Gemini becomes the fallback chain.
+    FIREWORKS_API_KEY: str = os.getenv("FIREWORKS_API_KEY", "")
+    FIREWORKS_BASE_URL: str = os.getenv("FIREWORKS_BASE_URL", "https://api.fireworks.ai/inference/v1")
+    FIREWORKS_GAME_MODEL: str = os.getenv("FIREWORKS_GAME_MODEL", "accounts/fireworks/models/qwen3-coder-480b-a35b-instruct")
     GAME_FALLBACK_MODELS: str = os.getenv("GAME_FALLBACK_MODELS", "gemini-3.5-flash,gemini-3-flash-preview,gemini-2.5-flash,gemini-3.6-flash,gemini-3.7-flash,gemini-3.8-flash,gemini-flash-latest,gemini-3.1-flash-lite")
 
     # Simple per-user, per-calendar-day cap on token-spending "Generate" actions

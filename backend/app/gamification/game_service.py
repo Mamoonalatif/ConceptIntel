@@ -432,7 +432,15 @@ def generate_concept_game(
     structural complaint is fed back into the user turn, so the retry is a repair
     with information rather than a reroll. Raises RuntimeError after 3 failures.
     """
-    client = _client_or_raise()
+    fw_key = settings.FIREWORKS_API_KEY
+    use_fireworks = bool(fw_key) and not fw_key.startswith("your_")
+    if use_fireworks:
+        from openai import OpenAI
+        client = OpenAI(api_key=fw_key, base_url=settings.FIREWORKS_BASE_URL, timeout=GAME_CALL_TIMEOUT)
+        primary_model, primary_extra = settings.FIREWORKS_GAME_MODEL, {}
+    else:
+        client = _client_or_raise()
+        primary_model, primary_extra = settings.GAME_MODEL, _reasoning_extra_body()
     base_user_content = _build_user_prompt(concept_name, concept_description, difficulty, rag_context)
 
     last_error = None
@@ -441,7 +449,7 @@ def generate_concept_game(
     # Google's "high demand" 503 is per MODEL, each with its own free capacity. So on a
     # busy-type error we rotate straight to the next free Gemini model (no extra key,
     # no waiting) and only back off once every model in the chain has been tried.
-    chain = [(client, settings.GAME_MODEL, _reasoning_extra_body())] + _fallback_chain()
+    chain = [(client, primary_model, primary_extra)] + _fallback_chain(include_game_model=use_fireworks)
     total_attempts = min(6, len(chain) + 2)
     model_idx = 0
 
@@ -551,7 +559,7 @@ def _lenient_json(raw: str) -> dict:
         return json.loads(fixed, strict=False)
 
 
-def _fallback_chain() -> list:
+def _fallback_chain(include_game_model: bool = False) -> list:
     """[(client, model, extra_body), ...] of extra free Gemini models to try when the
     primary is overloaded. Same key and endpoint, so nothing extra to configure."""
     from openai import OpenAI
@@ -562,7 +570,7 @@ def _fallback_chain() -> list:
     names = getattr(settings, "GAME_FALLBACK_MODELS", "") or ""
     client = OpenAI(api_key=key, base_url=GEMINI_OPENAI_BASE_URL, timeout=GAME_CALL_TIMEOUT)
     return [(client, m.strip(), {}) for m in names.split(",")
-            if m.strip() and m.strip() != settings.GAME_MODEL]
+            if m.strip() and (include_game_model or m.strip() != settings.GAME_MODEL)]
 
 
 def _fatal_api_error(exc: Exception) -> Optional[str]:
