@@ -104,10 +104,3 @@ def update_supabase_user_password(supabase_uid: str, new_password: str) -> None:
     if resp.status_code != 200:
         raise Exception(f"Supabase password update failed ({resp.status_code}): {resp.text}")
 
-
-def delete_supabase_user(supabase_uid: str) -> None:
-    """Best-effort delete of a Supabase auth user; failures are only logged."""
-    try:
-        _client().delete(f"/admin/users/{supabase_uid}")
-    except Exception as e:
-        print(f"Warning: failed to delete Supabase auth user {supabase_uid}: {e}")

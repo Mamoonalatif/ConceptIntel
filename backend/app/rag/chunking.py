@@ -155,14 +155,3 @@ def chunk_document(
 
     return chunks
 
-
-def chunk_table(markdown_table: str, section_heading: Optional[str] = None) -> Chunk:
-    """Tables are never split across chunk boundaries - a fragmented table row is
-    useless for retrieval. If a table is pathologically large, it's still kept whole
-    (better to slightly exceed the token target than to break a row apart)."""
-    return Chunk(
-        text=markdown_table,
-        token_count=count_tokens(markdown_table),
-        section_heading=section_heading,
-        source_type="table",
-    )

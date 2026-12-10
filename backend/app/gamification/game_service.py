@@ -56,7 +56,7 @@ from app.observability import trace_ai_call
 
 logger = logging.getLogger("conceptintel.gamification.games")
 
-from app.core.difficulty import VALID_DIFFICULTIES, normalize_difficulty  # noqa: F401  (re-exported)
+from app.core.difficulty import normalize_difficulty
 
 # Authoring a full page is by far the largest single completion in this project -
 # a polished game is comfortably 6-10k tokens of HTML/CSS/JS. Anything smaller

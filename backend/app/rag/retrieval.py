@@ -162,21 +162,6 @@ def retrieve_for_concept(
     return retrieve(db, course_id, ". ".join(parts), top_k=top_k)
 
 
-def build_grounded_prompt(query: str, retrieved: list[dict]) -> str:
-    """Assembles the user-turn prompt for a downstream generation call - pair this
-    with GROUNDED_ANSWER_SYSTEM_PROMPT as the system message."""
-    if not retrieved:
-        return (
-            f"Question: {query}\n\n"
-            "No relevant course material was found for this question. Respond that "
-            "this isn't covered in the uploaded material."
-        )
-    context_blocks = "\n\n".join(
-        f"[Excerpt {i + 1} - {r['citation']}]\n{r['text']}" for i, r in enumerate(retrieved)
-    )
-    return f"Course material excerpts:\n\n{context_blocks}\n\nQuestion: {query}"
-
-
 def format_excerpts(retrieved: list[dict], max_chars: int = 6000) -> str:
     """Renders retrieved chunks as a context block for prompts that are NOT simple
     question-answering (content generation, grading), where the task instruction comes

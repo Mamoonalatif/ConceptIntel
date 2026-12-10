@@ -1,11 +1,11 @@
 # Gamification API: course leaderboard, a student's own points/badges summary, and the
 # global badge catalog. Awarding itself happens in service.py, not via these endpoints.
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.database.connection import get_db
-from app.database.models import Badge, Course, StudentPoints, User
+from app.database.models import Badge, StudentPoints, User
 from app.gamification.schemas import BadgeOut, LeaderboardEntry, MyGamificationSummary
 from app.gamification import service as gamification_service
 from app.auth.routes import get_current_user, get_current_student

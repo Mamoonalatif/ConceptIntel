@@ -38,7 +38,7 @@ from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.auth.routes import get_current_user
 from app.courses.access import assert_course_access
 from app.database.connection import get_db
-from app.database.models import Course, GeneratedContent, StudySession, User
+from app.database.models import GeneratedContent, StudySession, User
 from app.gamification import service as gamification_service
 from app.mastery import service as mastery_service
 from app.study import service as study_service

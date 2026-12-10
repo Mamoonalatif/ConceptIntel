@@ -106,21 +106,6 @@ def _get_or_create_schedule(db: Session, course_id: int) -> CourseSchedule:
     return schedule
 
 
-def _sessions_to_json(sessions: List[Dict[str, Any]]) -> str:
-    """Normalizes raw session dicts (from the generation model or a teacher's PUT body) into the
-    stored JSON shape."""
-    normalized = [
-        {
-            "week_label": s.get("week_label") or f"Week {i + 1}",
-            "title": s.get("title"),
-            "topics": s.get("topics") or [],
-            "linked_concept_ids": s.get("linked_concept_ids"),
-        }
-        for i, s in enumerate(sessions)
-    ]
-    return json.dumps(normalized)
-
-
 def _apply_sessions(db: Session, schedule: CourseSchedule, sessions: List[Dict[str, Any]]) -> None:
     """Replaces the live ScheduleSession rows wholesale - delete-then-insert, same
     re-ingestion pattern as rag/pipeline.py. Writes straight to what students see;

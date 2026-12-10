@@ -313,10 +313,5 @@ class LiveHub:
         for s in dead:
             await self.leave(code, s)
 
-    def room_size(self, code: str) -> int:
-        """Number of sockets currently connected to the room."""
-        return len(self._rooms.get(code, ()))
-
-
 # Single shared hub instance used by the routes (hence the one-process limitation above).
 hub = LiveHub()

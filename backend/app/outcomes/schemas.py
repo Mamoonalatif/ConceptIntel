@@ -95,15 +95,6 @@ class ConceptCLOMapOut(BaseModel):
     clo_ids: list[int]
 
 
-# ── Outcome chain / attainment ────────────────────────────────────────────
-class OutcomeChainNode(BaseModel):
-    """One CLO with its resolved PLO/GA chain, for the knowledge-graph "outcomes
-    layer" and for the content-generation / rubric-criterion CLO dropdowns."""
-    clo: CLOOut
-    plos: list[PLOOut] = []
-    gas: list[GAOut] = []
-
-
 class CLOAttainmentOut(BaseModel):
     """A student's attainment score on one CLO."""
     clo_id: int

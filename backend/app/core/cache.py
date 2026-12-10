@@ -55,16 +55,6 @@ class RedisCache:
         except Exception as e:
             logger.warning("Redis SET failed for key %s: %s", key, str(e))
 
-    def invalidate(self, key: str) -> None:
-        """Delete `key` from the cache (used when the underlying data changes)."""
-        if not self.client:
-            return
-        try:
-            self.client.delete(key)
-        except Exception as e:
-            logger.warning("Redis DEL failed for key %s: %s", key, str(e))
-
-
 def content_hash(*parts: str) -> str:
     """Stable hash of one or more text parts, used as a cache key so identical
     (text, teacher_notes) pairs skip a repeat generation API call."""

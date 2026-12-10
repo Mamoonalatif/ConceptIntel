@@ -1,7 +1,6 @@
 # Notification endpoints: list, unread badge count, mark read, mark all read, and delete. All are scoped
 # to the logged-in user's own notifications.
 from datetime import datetime
-from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from app.database.connection import get_db

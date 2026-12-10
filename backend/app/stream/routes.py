@@ -1,11 +1,11 @@
 # Class stream endpoint: one merged, newest-first feed of a course's announcements, assignments, materials and meetings.
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.database.connection import get_db
-from app.database.models import Announcement, Assignment, Material, Meeting, Course, User, UploadedFile
+from app.database.models import Announcement, Assignment, Material, Meeting, User, UploadedFile
 from app.stream.schemas import StreamItem
 from app.auth.routes import get_current_user
 from app.courses.access import assert_course_access

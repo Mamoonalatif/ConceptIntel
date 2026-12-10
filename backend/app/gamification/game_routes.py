@@ -59,7 +59,7 @@ from sqlalchemy.orm import Session
 from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.core import quota
 from app.database.connection import get_db
-from app.database.models import Course, GeneratedGame, GamePlay, User
+from app.database.models import GeneratedGame, GamePlay, User
 from app.gamification import game_service
 from app.auth.routes import get_current_user
 from app.courses.access import assert_course_access

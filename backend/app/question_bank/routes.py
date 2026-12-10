@@ -15,7 +15,7 @@ from app.courses.access import get_owned_course_or_403 as _get_owned_course
 from app.auth.routes import get_current_teacher
 from app.core import quota
 from app.database.connection import get_db
-from app.database.models import CLO, Course, GeneratedContent, QuestionBankItem, User
+from app.database.models import CLO, GeneratedContent, QuestionBankItem, User
 from app.knowledge_graph.services import neo4j_service
 from app.question_bank import generation as qb_generation
 from app.question_bank import service as qb

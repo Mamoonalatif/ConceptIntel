@@ -1,6 +1,5 @@
 """Knowledge-graph build jobs, graph revisions and edit proposals."""
 from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Text, Boolean, UniqueConstraint, func
-from sqlalchemy.orm import relationship
 from app.database.connection import Base
 
 class GraphBuildJob(Base):

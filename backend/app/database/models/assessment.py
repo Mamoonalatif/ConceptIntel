@@ -1,7 +1,6 @@
 """Live quizzes, the question bank, exams and exam attempts."""
 from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime, Text, Boolean, UniqueConstraint, func
 from sqlalchemy.orm import relationship
-from app.config import settings
 from app.database.connection import Base
 
 class LiveQuizSession(Base):

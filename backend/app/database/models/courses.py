@@ -1,6 +1,6 @@
 """Academic structure and enrolment: programs, the course catalog, courses, enrollments, schedules and coordinator assignments."""
 from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime, Date, Text, Boolean, UniqueConstraint, func
-from sqlalchemy.orm import relationship, backref
+from sqlalchemy.orm import relationship
 from app.database.connection import Base
 
 class Program(Base):

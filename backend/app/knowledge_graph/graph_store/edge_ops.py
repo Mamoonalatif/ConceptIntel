@@ -72,18 +72,3 @@ class PrerequisiteEdgeMixin:
             """,
             {"catalog_id": catalog_id, "node_id": node_id},
         )
-
-    def get_concept_children(self, catalog_id: int, node_id: str) -> List[Dict[str, Any]]:
-        """Concepts that list this one as a prerequisite - the dependents."""
-        self._ensure_connected()
-        if not self.driver:
-            return []
-        return self.query(
-            """
-            MATCH (c:Concept {catalog_id: $catalog_id, id: $node_id})-[:PREREQUISITE]->(child:Concept {catalog_id: $catalog_id})
-            RETURN child.id AS id, child.name AS name, child.description AS description,
-                   child.difficulty AS difficulty, child.importance_score AS importance_score
-            ORDER BY child.importance_score DESC, child.name ASC
-            """,
-            {"catalog_id": catalog_id, "node_id": node_id},
-        )

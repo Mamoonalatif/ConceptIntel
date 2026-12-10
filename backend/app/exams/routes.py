@@ -19,7 +19,7 @@ from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.auth.routes import get_current_teacher, get_current_user
 from app.courses.access import assert_course_access
 from app.database.connection import get_db
-from app.database.models import CLOAttainment, CLOAttainmentEvidence, Course, Exam, ExamAttempt, QuestionBankItem, User
+from app.database.models import CLOAttainment, CLOAttainmentEvidence, Exam, ExamAttempt, QuestionBankItem, User
 from app.exams import service as exam_service
 from app.exams.schemas import (
     ExamAttemptOut, ExamAttemptSummary, ExamIn, ExamOut, ExamResultOut,

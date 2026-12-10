@@ -16,12 +16,11 @@ import json
 import logging
 import re
 from datetime import datetime
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Set
 
 from sqlalchemy.orm import Session
 
 from app.database.models import Assignment, AssignmentSubmission
-from app.upload.services import download_stored_file
 
 logger = logging.getLogger("conceptintel.similarity")
 

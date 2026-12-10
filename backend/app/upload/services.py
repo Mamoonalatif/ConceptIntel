@@ -1,7 +1,6 @@
 # Upload helpers: text extraction from PDF/DOCX/PPTX/TXT/images, MIME type lookup, and a storage
 # layer that saves files to AWS S3, Supabase Storage or local disk (chosen by which settings exist).
 import re
-import pypdf
 import docx
 import pptx
 import httpx

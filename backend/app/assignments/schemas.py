@@ -100,22 +100,6 @@ class ManualGradeUpdate(BaseModel):
     feedback: str
 
 
-class RubricCriterionScoreOut(BaseModel):
-    """One criterion's result from an AI grading pass - part of a submission's
-    rubric_scores. level_id/level_label are set only when the criterion has
-    performance levels and the AI picked one (see grading_service.py); a
-    criterion with no levels defined is still scored free-form (points_earned
-    alone) for backward compatibility with rubrics created before levels existed."""
-    criterion_id: int
-    title: str
-    points_earned: float
-    max_points: float
-    clo_id: Optional[int] = None
-    feedback: str
-    level_id: Optional[int] = None
-    level_label: Optional[str] = None
-
-
 class SubmissionResponse(BaseModel):
     """A submission as seen by staff: student info, grade, feedback and rubric breakdown."""
     id: int

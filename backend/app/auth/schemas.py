@@ -234,13 +234,6 @@ class RefreshResponse(BaseModel):
     token_type: str
 
 
-class TokenData(BaseModel):
-    """Fields decoded from a JWT payload."""
-    user_id: Optional[int] = None
-    email: Optional[str] = None
-    role: Optional[str] = None
-
-
 # --- Two-factor authentication (TOTP) ---
 
 class TwoFactorRequiredResponse(BaseModel):

@@ -28,13 +28,3 @@ def get_or_compute(key: str, ttl_seconds: float, compute: Callable[[], Any]) -> 
     _store[key] = (time.monotonic() + ttl_seconds, value)
     return value
 
-
-def invalidate(key: str) -> None:
-    """Drop one cache entry (call after the underlying data changes)."""
-    _store.pop(key, None)
-
-
-def invalidate_prefix(prefix: str) -> None:
-    """Drop every cache entry whose key starts with `prefix`."""
-    for key in [k for k in _store if k.startswith(prefix)]:
-        _store.pop(key, None)

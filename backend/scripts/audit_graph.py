@@ -91,7 +91,6 @@ def main():
 
     # Grounding: is each concept actually mentioned in the course's uploaded material?
     try:
-        from sqlalchemy import func
         from app.database.connection import SessionLocal
         from app.database.models import ContentChunk, Course
         db = SessionLocal()

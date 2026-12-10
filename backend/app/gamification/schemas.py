@@ -1,5 +1,4 @@
 # Pydantic response models for gamification endpoints (badges, leaderboard, summary).
-from datetime import datetime
 from pydantic import BaseModel
 
 
@@ -14,13 +13,6 @@ class BadgeOut(BaseModel):
 
     class Config:
         from_attributes = True
-
-
-class EarnedBadgeOut(BaseModel):
-    """A badge together with when and where (course) a student earned it."""
-    badge: BadgeOut
-    course_id: int | None
-    earned_at: datetime
 
 
 class LeaderboardEntry(BaseModel):

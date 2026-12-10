@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.database.connection import get_db
-from app.database.models import Comment, Course, Assignment, Announcement, Material, User
+from app.database.models import Comment, Assignment, Announcement, Material, User
 from app.comments.schemas import CommentCreate, CommentResponse
 from app.auth.routes import get_current_user
 from app.courses.access import assert_course_access

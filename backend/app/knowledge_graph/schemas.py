@@ -4,18 +4,6 @@ from typing import List, Optional, Any, Dict
 from datetime import datetime
 
 
-# A concept as returned to the client.
-class ConceptNode(BaseModel):
-    id: str
-    name: str
-    description: str
-    difficulty: str
-    course_id: int
-    importance_score: Optional[int] = 5
-    learning_outcomes: Optional[str] = ""
-    material: Optional[str] = ""
-
-
 # Body for adding a concept manually.
 class ConceptNodeCreate(BaseModel):
     name: str
@@ -48,13 +36,6 @@ class MaterialEditRequest(BaseModel):
     instruction: str
 
 
-# A prerequisite link between two concept ids.
-class GraphEdge(BaseModel):
-    id: str
-    source: str
-    target: str
-
-
 # Full graph payload: nodes and edges.
 class GraphResponse(BaseModel):
     nodes: List[Any]
@@ -75,23 +56,6 @@ class RelationshipCreate(BaseModel):
     course_id: int
     source_name: str
     target_name: str
-
-
-# Counts shown on the analytics/graph dashboards.
-class GraphStats(BaseModel):
-    node_count: int
-    edge_count: int
-    easy_count: int
-    medium_count: int
-    hard_count: int
-
-
-# One hit from concept search.
-class ConceptSearchResult(BaseModel):
-    id: str
-    name: str
-    difficulty: str
-    description: str
 
 
 class EditProposalResponse(BaseModel):
