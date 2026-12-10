@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 from typing import List
 from pydantic import BaseModel
+from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.database.connection import get_db
 from app.database.models import Course, User, CourseCatalog, CourseCoordinatorAssignment
 from app.courses.schemas import (
@@ -490,13 +491,6 @@ class CourseCoordinatorEntry(BaseModel):
 
 
 # Fetches a course by ID or raises 404.
-def _get_course_or_404(db: Session, course_id: int) -> Course:
-    course = db.query(Course).filter(Course.id == course_id).first()
-    if not course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
-    return course
-
-
 # Raises 403 unless the course's program is within the caller's scope.
 def _assert_course_program_in_scope(db: Session, scope: ProgramScope, course: Course):
     program_id = course.catalog_entry.program_id if course.catalog_entry else None

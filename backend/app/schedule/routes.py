@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.courses.access import get_owned_course_or_404 as _get_owned_course
 from app.database.connection import get_db
 from app.database.models import Course, CourseSchedule, User
 from app.auth.routes import get_current_teacher, get_current_user
@@ -14,16 +15,6 @@ router = APIRouter(prefix="/schedule", tags=["Course Schedule"])
 
 
 # Returns the course only if the caller is its teacher, otherwise 404.
-def _get_owned_course(db: Session, course_id: int, current_teacher: User) -> Course:
-    course = db.query(Course).filter(Course.id == course_id, Course.teacher_id == current_teacher.id).first()
-    if not course:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Course not found or you are not the instructor.",
-        )
-    return course
-
-
 # POST /schedule/course/{id}/generate - AI builds the schedule from the uploaded outline (see docstring).
 @router.post("/course/{course_id}/generate", response_model=CourseScheduleResponse)
 def generate_schedule(

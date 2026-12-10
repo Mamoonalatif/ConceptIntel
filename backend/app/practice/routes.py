@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
+from app.courses.access import require_student
 from app.auth.routes import get_current_user
 from app.courses.access import assert_course_access
 from app.database.connection import get_db
@@ -25,6 +26,11 @@ from app.study import service as study_service
 
 router = APIRouter(prefix="/courses", tags=["Practice"])
 logger = logging.getLogger("conceptintel.practice")
+
+
+def _require_student(user: User) -> None:
+    """Raise 403 unless the user is a student."""
+    require_student(user, "Mock tests are for students to practise on - only a student can take one.")
 
 
 class MockTestRequest(BaseModel):
@@ -62,15 +68,6 @@ def _get_course(db: Session, course_id: int, user: User) -> Course:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
     assert_course_access(db, course, user)
     return course
-
-
-def _require_student(user: User) -> None:
-    """Raise 403 unless the user is a student (mock tests are student-only)."""
-    if user.role.lower() != "student":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Mock tests are for students to practise on - only a student can take one.",
-        )
 
 
 @router.post("/{course_id}/practice/mock-test", response_model=MockTestOut, status_code=status.HTTP_201_CREATED)

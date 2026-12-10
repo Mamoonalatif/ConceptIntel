@@ -4,6 +4,7 @@ from typing import List
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
+from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.database.connection import get_db, SessionLocal
 from app.database.models import Announcement, Course, User
 from app.announcements.schemas import AnnouncementCreate, AnnouncementUpdate, AnnouncementResponse
@@ -30,13 +31,6 @@ def _to_response(a: Announcement) -> AnnouncementResponse:
 
 
 # Fetches a course by ID or raises 404.
-def _get_course_or_404(db: Session, course_id: int) -> Course:
-    course = db.query(Course).filter(Course.id == course_id).first()
-    if not course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
-    return course
-
-
 def _notify_announcement_posted_background(course_id: int, announcement_id: int) -> None:
     """Runs off the request thread - see the call site in create_announcement
     for why. Split into two short-lived DB sessions around the LLM call rather

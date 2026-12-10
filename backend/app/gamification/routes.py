@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.database.connection import get_db
 from app.database.models import Badge, Course, StudentPoints, User
 from app.gamification.schemas import BadgeOut, LeaderboardEntry, MyGamificationSummary
@@ -14,14 +15,6 @@ from app.core import simple_cache
 # Two routers: course-scoped endpoints under /courses, and the badge catalog under /gamification.
 router = APIRouter(prefix="/courses", tags=["Gamification"])
 catalog_router = APIRouter(prefix="/gamification", tags=["Gamification"])
-
-
-def _get_course_or_404(db: Session, course_id: int) -> Course:
-    """Fetch the course by id or raise a 404."""
-    course = db.query(Course).filter(Course.id == course_id).first()
-    if not course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
-    return course
 
 
 @router.get("/{course_id}/gamification/leaderboard", response_model=list[LeaderboardEntry])

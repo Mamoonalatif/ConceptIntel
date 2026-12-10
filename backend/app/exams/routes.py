@@ -13,6 +13,9 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.courses.access import require_student
+from app.courses.access import get_owned_course_or_403 as _get_owned_course
+from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.auth.routes import get_current_teacher, get_current_user
 from app.courses.access import assert_course_access
 from app.database.connection import get_db
@@ -30,31 +33,9 @@ router = APIRouter(prefix="/courses", tags=["Exams"])
 logger = logging.getLogger("conceptintel.exams")
 
 
-def _get_course_or_404(db: Session, course_id: int) -> Course:
-    """Fetch the course by id or raise a 404."""
-    course = db.query(Course).filter(Course.id == course_id).first()
-    if not course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
-    return course
-
-
-def _get_owned_course(db: Session, course_id: int, teacher: User) -> Course:
-    """Fetch the course and require that this teacher is its instructor (403 otherwise)."""
-    course = _get_course_or_404(db, course_id)
-    if course.teacher_id != teacher.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="You are not the instructor of this course."
-        )
-    return course
-
-
 def _require_student(user: User) -> None:
-    """Raise 403 unless the user is a student (only students sit exams)."""
-    if user.role.lower() != "student":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Exams are sat by students - as the instructor, review results from the Attempts view instead.",
-        )
+    """Raise 403 unless the user is a student."""
+    require_student(user, "Exams are sat by students - as the instructor, review results from the Attempts view instead.")
 
 
 def _to_out(db: Session, exam: Exam) -> ExamOut:

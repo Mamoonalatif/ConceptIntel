@@ -56,6 +56,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.core import quota
 from app.database.connection import get_db
 from app.database.models import Course, GeneratedGame, GamePlay, User
@@ -114,14 +115,6 @@ class GamePlayOut(BaseModel):
 
     class Config:
         from_attributes = True
-
-
-def _get_course_or_404(db: Session, course_id: int) -> Course:
-    """Fetch the course by id or raise a 404."""
-    course = db.query(Course).filter(Course.id == course_id).first()
-    if not course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
-    return course
 
 
 def _get_game_with_access(db: Session, game_id: int, user: User) -> GeneratedGame:

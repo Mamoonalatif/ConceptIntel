@@ -3,6 +3,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.database.connection import get_db
 from app.database.models import Announcement, Assignment, Material, Meeting, Course, User, UploadedFile
 from app.stream.schemas import StreamItem
@@ -13,13 +14,6 @@ router = APIRouter(prefix="/courses", tags=["Class Stream"])
 
 
 # Fetches a course by ID or raises 404.
-def _get_course_or_404(db: Session, course_id: int) -> Course:
-    course = db.query(Course).filter(Course.id == course_id).first()
-    if not course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
-    return course
-
-
 # GET /courses/{id}/stream - merges the four post types into StreamItems (see docstring).
 @router.get("/{course_id}/stream", response_model=List[StreamItem])
 def get_class_stream(

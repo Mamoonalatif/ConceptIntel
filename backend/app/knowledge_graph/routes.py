@@ -3,6 +3,7 @@
 # written to Neo4j (see revision_service.py).
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
+from app.courses.access import get_owned_course_or_404 as _get_owned_course
 from app.database.connection import get_db
 from app.database.models import Course, CourseCatalog, User, GraphRevision, GraphBuildJob, GraphEditProposal, CLO, ConceptCLOMap
 from app.knowledge_graph.schemas import (
@@ -144,17 +145,6 @@ def reject_course_graph(
 # changes now go through POST /api/content-processing/trigger/{course_id}
 # (pipeline -> teacher review -> coordinator approval -> merge) or, for single
 # edits, the graph edit-proposal flow below.
-
-
-def _get_owned_course(db: Session, course_id: int, current_teacher: User) -> Course:
-    """Loads the course only if the current teacher owns it, else 404."""
-    course = db.query(Course).filter(Course.id == course_id, Course.teacher_id == current_teacher.id).first()
-    if not course:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Course not found or you are not the instructor."
-        )
-    return course
 
 
 @router.post("/node/{course_id}", status_code=status.HTTP_202_ACCEPTED, response_model=EditProposalResponse)

@@ -44,7 +44,7 @@ from app.observability import trace_ai_call
 
 logger = logging.getLogger("conceptintel.content_generation")
 
-VALID_DIFFICULTIES = ("Easy", "Medium", "Hard")
+from app.core.difficulty import VALID_DIFFICULTIES, normalize_difficulty  # noqa: F401  (re-exported)
 
 # What each level actually asks for, expressed in terms of the cognitive demand on
 # the student rather than a vague "make it harder".
@@ -271,15 +271,6 @@ _GROUNDING_INSTRUCTION = (
     "If the excerpts do not cover part of the concept, fall back to standard knowledge "
     "for that part rather than inventing course-specific detail."
 )
-
-
-def normalize_difficulty(value: Optional[str]) -> str:
-    """Accepts any casing, falls back to Medium. Kept permissive because the value
-    can arrive from a client, from a Neo4j concept property, or be absent entirely."""
-    if not value:
-        return "Medium"
-    cleaned = str(value).strip().capitalize()
-    return cleaned if cleaned in VALID_DIFFICULTIES else "Medium"
 
 
 def _client_or_raise():

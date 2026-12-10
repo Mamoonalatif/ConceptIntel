@@ -3,6 +3,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.database.connection import get_db
 from app.database.models import Comment, Course, Assignment, Announcement, Material, User
 from app.comments.schemas import CommentCreate, CommentResponse
@@ -22,13 +23,6 @@ _TARGET_MODELS = {
 
 
 # Fetches a course by ID or raises 404.
-def _get_course_or_404(db: Session, course_id: int) -> Course:
-    course = db.query(Course).filter(Course.id == course_id).first()
-    if not course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
-    return course
-
-
 # Checks the target type is supported and that the post exists in this course.
 def _get_target_or_404(db: Session, course_id: int, target_type: str, target_id: int):
     model = _TARGET_MODELS.get(target_type)

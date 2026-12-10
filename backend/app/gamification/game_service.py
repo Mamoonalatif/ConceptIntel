@@ -56,7 +56,7 @@ from app.observability import trace_ai_call
 
 logger = logging.getLogger("conceptintel.gamification.games")
 
-VALID_DIFFICULTIES = ("Easy", "Medium", "Hard")
+from app.core.difficulty import VALID_DIFFICULTIES, normalize_difficulty  # noqa: F401  (re-exported)
 
 # Authoring a full page is by far the largest single completion in this project -
 # a polished game is comfortably 6-10k tokens of HTML/CSS/JS. Anything smaller
@@ -247,16 +247,6 @@ _REPAIR_INSTRUCTION = (
     "<!doctype html> to </html>, all CSS and JS inlined, and not a single reference "
     "to any external URL."
 )
-
-
-def normalize_difficulty(value: Optional[str]) -> str:
-    """Accepts any casing, falls back to Medium. Permissive on purpose - the value
-    may arrive from a client, from a Neo4j concept property, or be absent entirely
-    (same contract as content_generation.service.normalize_difficulty)."""
-    if not value:
-        return "Medium"
-    cleaned = str(value).strip().capitalize()
-    return cleaned if cleaned in VALID_DIFFICULTIES else "Medium"
 
 
 def _client_or_raise():

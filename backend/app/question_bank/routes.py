@@ -11,6 +11,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.courses.access import get_owned_course_or_403 as _get_owned_course
 from app.auth.routes import get_current_teacher
 from app.core import quota
 from app.database.connection import get_db
@@ -27,18 +28,6 @@ from app.rag.retrieval import format_excerpts, retrieve_for_concept
 
 router = APIRouter(prefix="/courses", tags=["Question Bank"])
 logger = logging.getLogger("conceptintel.question_bank")
-
-
-def _get_owned_course(db: Session, course_id: int, teacher: User) -> Course:
-    """Fetch the course and require that this teacher is its instructor (403 otherwise)."""
-    course = db.query(Course).filter(Course.id == course_id).first()
-    if not course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
-    if course.teacher_id != teacher.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="You are not the instructor of this course."
-        )
-    return course
 
 
 def _to_out(item: QuestionBankItem, db: Session) -> QuestionOut:

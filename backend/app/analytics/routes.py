@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.database.connection import get_db
 from app.database.models import Course, Program, Enrollment, Assignment, AssignmentSubmission, User
 from app.analytics.schemas import (
@@ -25,14 +26,6 @@ router = APIRouter(prefix="/analytics", tags=["Analytics"])
 # "didn't submit" and "submitted but scored low on concept X" are different
 # problems a teacher needs to see separately.
 AT_RISK_COMPLETION_THRESHOLD = 50.0
-
-
-def _get_course_or_404(db: Session, course_id: int) -> Course:
-    """Loads a course by id or raises 404."""
-    course = db.query(Course).filter(Course.id == course_id).first()
-    if not course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
-    return course
 
 
 def _avg(values: List[float]) -> Optional[float]:

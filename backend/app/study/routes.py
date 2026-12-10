@@ -33,6 +33,8 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.courses.access import require_student
+from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.auth.routes import get_current_user
 from app.courses.access import assert_course_access
 from app.database.connection import get_db
@@ -49,12 +51,9 @@ router = APIRouter(prefix="/courses", tags=["Study Modes"])
 logger = logging.getLogger("conceptintel.study")
 
 
-def _get_course_or_404(db: Session, course_id: int) -> Course:
-    """Fetch the course by id or raise a 404."""
-    course = db.query(Course).filter(Course.id == course_id).first()
-    if not course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
-    return course
+def _require_student(user: User) -> None:
+    """Raise 403 unless the user is a student."""
+    require_student(user, "Learn/Test/Match are for students to drill with - only a student can run them.")
 
 
 def _get_studyable_content(db: Session, course_id: int, content_id: int, user: User) -> GeneratedContent:
@@ -70,15 +69,6 @@ def _get_studyable_content(db: Session, course_id: int, content_id: int, user: U
             detail="This material hasn't been approved by your instructor yet.",
         )
     return item
-
-
-def _require_student(user: User) -> None:
-    """Raise 403 unless the user is a student (study modes are student-only)."""
-    if user.role.lower() != "student":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Learn/Test/Match are for students to drill with - only a student can run them.",
-        )
 
 
 def _make_token(content_id: int, seed: int) -> str:

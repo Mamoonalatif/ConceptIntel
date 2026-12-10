@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
+from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.core import quota
 from app.database.connection import get_db
 from app.database.models import (
@@ -44,14 +45,6 @@ router = APIRouter(prefix="/courses", tags=["Content Generation"])
 SOURCE_EXTENSIONS = {".pdf", ".docx", ".pptx", ".ppt", ".txt"}
 MAX_SOURCE_BYTES = 5 * 1024 * 1024
 MAX_SOURCE_CHARS = 20000
-
-
-def _get_course_or_404(db: Session, course_id: int) -> Course:
-    """Loads a course by id or raises 404."""
-    course = db.query(Course).filter(Course.id == course_id).first()
-    if not course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
-    return course
 
 
 def _get_owned_content(db: Session, course_id: int, content_id: int, teacher_id: int) -> GeneratedContent:

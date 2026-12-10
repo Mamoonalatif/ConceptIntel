@@ -75,3 +75,45 @@ def assert_course_access(db: Session, course: Course, user: User) -> None:
         status_code=status.HTTP_403_FORBIDDEN,
         detail="You don't have access to this course's content."
     )
+
+
+# ───────────────────────── shared lookups / guards ─────────────────────────
+# One copy of the course lookups every route module used to re-declare privately.
+# Behaviour (status codes + messages) is identical to the old per-module copies - the
+# frontend depends on those messages, so do not reword them.
+
+def get_course_or_404(db: Session, course_id: int) -> Course:
+    """Fetch the course by id or raise 404 "Course not found"."""
+    course = db.query(Course).filter(Course.id == course_id).first()
+    if not course:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+    return course
+
+
+def get_owned_course_or_403(db: Session, course_id: int, teacher: User) -> Course:
+    """404 if the course doesn't exist, 403 if this teacher isn't its instructor
+    (exams and the question bank use this stricter two-step answer)."""
+    course = get_course_or_404(db, course_id)
+    if course.teacher_id != teacher.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="You are not the instructor of this course."
+        )
+    return course
+
+
+def get_owned_course_or_404(db: Session, course_id: int, teacher: User) -> Course:
+    """Single 404 for "missing OR not yours" - doesn't reveal that someone else's course
+    exists (concept graph and schedule routes use this)."""
+    course = db.query(Course).filter(Course.id == course_id, Course.teacher_id == teacher.id).first()
+    if not course:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Course not found or you are not the instructor.",
+        )
+    return course
+
+
+def require_student(user: User, detail: str) -> None:
+    """Raise 403 with the caller-specific `detail` unless the user is a student."""
+    if user.role.lower() != "student":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)

@@ -10,6 +10,7 @@ from fastapi.responses import Response
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.database.connection import get_db, SessionLocal
 import json
 from app.database.models import (
@@ -46,14 +47,6 @@ GRADING_LOCK_TIMEOUT_SECONDS = 200
 # Tolerance for "does this rubric's criteria sum to the assignment's points" -
 # floats accumulate small rounding error even when nothing is actually wrong.
 RUBRIC_SUM_TOLERANCE = 0.5
-
-
-def _get_course_or_404(db: Session, course_id: int) -> Course:
-    """Fetch the course by id or raise a 404."""
-    course = db.query(Course).filter(Course.id == course_id).first()
-    if not course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
-    return course
 
 
 def _notify_assignment_posted_background(course_id: int, assignment_id: int) -> None:
