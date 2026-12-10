@@ -94,6 +94,7 @@ def _read_token(token: str, content_id: int) -> int:
 
 # ─────────────────────────────── overview ────────────────────────────────
 
+# UI→API: StudyModes.tsx · load() → studyService.overview
 @router.get("/{course_id}/study/overview", response_model=List[StudyOverviewOut])
 def study_overview(
     course_id: int,
@@ -136,6 +137,7 @@ def study_overview(
 
 # ───────────────────────────────── learn ─────────────────────────────────
 
+# UI→API: StudyModes.tsx · "All study sets" button (back) → studyService.getLearnQueue
 @router.get("/{course_id}/study/{content_id}/learn", response_model=LearnQueueOut)
 def get_learn_queue(
     course_id: int,
@@ -164,6 +166,7 @@ def get_learn_queue(
     )
 
 
+# UI→API: StudyModes.tsx · submitRound() → studyService.submitLearn
 @router.post("/{course_id}/study/{content_id}/learn", response_model=LearnResultOut)
 def submit_learn_round(
     course_id: int,
@@ -217,6 +220,7 @@ def submit_learn_round(
 
 # ────────────────────────────────── test ─────────────────────────────────
 
+# UI→API: StudyModes.tsx · "Didn't know it" button (advance) → studyService.startTest
 @router.get("/{course_id}/study/{content_id}/test", response_model=TestOut)
 def start_test(
     course_id: int,
@@ -256,6 +260,7 @@ def start_test(
     )
 
 
+# UI→API: StudyModes.tsx · "Submit test" button (submit) → studyService.submitTest
 @router.post("/{course_id}/study/{content_id}/test", response_model=TestResultOut)
 def submit_test(
     course_id: int,
@@ -322,6 +327,7 @@ def submit_test(
 
 # ───────────────────────────────── match ─────────────────────────────────
 
+# UI→API: StudyModes.tsx · "Submit test" button (submit) → studyService.startMatch
 @router.get("/{course_id}/study/{content_id}/match", response_model=MatchSetOut)
 def start_match(
     course_id: int,

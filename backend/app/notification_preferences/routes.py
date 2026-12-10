@@ -24,6 +24,7 @@ def _get_or_create_preference(db: Session, user_id: int) -> NotificationPreferen
 
 
 # GET /notification-preferences/me - current settings (see docstring).
+# UI→API: SettingsPage.tsx · (module level)() → notificationPreferencesService.get
 @router.get("/me", response_model=NotificationPreferenceResponse)
 def get_my_preferences(
     db: Session = Depends(get_db),
@@ -35,6 +36,7 @@ def get_my_preferences(
 
 
 # PATCH /notification-preferences/me - changes only the supplied switches (see docstring).
+# UI→API: SettingsPage.tsx · handleToggle() → notificationPreferencesService.update
 @router.patch("/me", response_model=NotificationPreferenceResponse)
 def update_my_preferences(
     payload: NotificationPreferenceUpdate,

@@ -18,6 +18,7 @@ from app.knowledge_graph.services import neo4j_service
 router = APIRouter(prefix="/courses", tags=["Adaptive Engine"])
 
 
+# UI→API: RevisionPlan.tsx · (module level)() → adaptiveEngineService.getMyPlan
 @router.get("/{course_id}/adaptive/my-plan", response_model=RevisionPlanOut)
 def get_my_revision_plan(
     course_id: int,
@@ -96,6 +97,7 @@ def _graph_for(course: Course) -> dict:
                             detail="The concept graph is temporarily unavailable. Please try again in a moment.")
 
 
+# UI→API: StudentConceptMap.tsx · total() → adaptiveEngineService.getMyMap
 @router.get("/{course_id}/adaptive/my-map")
 def get_my_concept_map(
     course_id: int,
@@ -114,6 +116,7 @@ def get_my_concept_map(
     return insights.build_student_map(graph.get("nodes", []), graph.get("edges", []), mastery)
 
 
+# UI→API: ClassHeatmap.tsx · tone() → adaptiveEngineService.getHeatmap
 @router.get("/{course_id}/adaptive/heatmap")
 def get_class_heatmap(
     course_id: int,

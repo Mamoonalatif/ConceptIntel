@@ -26,6 +26,8 @@ JOIN_RATE_LIMIT_WINDOW_SECONDS = 300
 
 
 # POST /enrollment/join - student joins a course with an enrollment code (see docstring).
+# UI→API: EnrollmentCodeForm.tsx · "Close" button (handleSubmit) → enrollmentService.join
+# UI→API: JoinCourse.tsx · "Joining" button (handleJoin) → enrollmentService.join
 @router.post("/join", response_model=EnrollmentResponse)
 def join_course(
     req: EnrollmentJoinRequest,
@@ -82,6 +84,10 @@ def join_course(
 
 
 # GET /enrollment/my-courses - the student's enrollments with course details.
+# UI→API: AppShell.tsx · handleClickOutside() → enrollmentService.getMyCourses
+# UI→API: AssistantPage.tsx · load() → enrollmentService.getMyCourses
+# UI→API: ContentStudioPage.tsx · load() → enrollmentService.getMyCourses
+# UI→API: CourseDetail.tsx · "Try Again" button (fetchData) → enrollmentService.getMyCourses
 @router.get("/my-courses", response_model=List[EnrollmentDetailResponse])
 def get_student_courses(
     db: Session = Depends(get_db), 
@@ -126,6 +132,7 @@ def check_prerequisites(
 
 
 # GET /enrollment/teacher/course/{id}/students - roster of a course for its owning teacher.
+# UI→API: CourseDetail.tsx · "Try Again" button (fetchData) → enrollmentService.getEnrolledStudents
 @router.get("/teacher/course/{course_id}/students")
 def get_enrolled_students(
     course_id: int, 

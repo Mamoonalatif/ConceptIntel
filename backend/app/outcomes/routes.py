@@ -79,6 +79,8 @@ def _plo_to_out(plo: PLO, db: Session) -> schemas.PLOOut:
     )
 
 
+# UI→API: ContentGeneration.tsx · badgeClassFor() → outcomesService.listPLOs
+# UI→API: KnowledgeGraph.tsx · loadGraphData() → outcomesService.listPLOs
 @router.get("/plos", response_model=list[schemas.PLOOut])
 def list_plos(program_id: Optional[int] = None, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """List PLOs, optionally only those of one program."""
@@ -156,6 +158,10 @@ def _clo_to_out(clo: CLO, db: Session) -> schemas.CLOOut:
     )
 
 
+# UI→API: Assignments.tsx · brief() → outcomesService.listCLOs
+# UI→API: ContentGeneration.tsx · badgeClassFor() → outcomesService.listCLOs
+# UI→API: KnowledgeGraph.tsx · "ExtractingClos" button (handleAutoExtractClos) → outcomesService.listCLOs
+# UI→API: KnowledgeGraph.tsx · loadGraphData() → outcomesService.listCLOs
 @router.get("/clos", response_model=list[schemas.CLOOut])
 def list_clos(catalog_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Every CLO for one catalog subject - the list a rubric-criterion or
@@ -218,6 +224,7 @@ def delete_clo(clo_id: int, db: Session = Depends(get_db), current_user: User = 
     return None
 
 
+# UI→API: KnowledgeGraph.tsx · "ExtractingClos" button (handleAutoExtractClos) → outcomesService.autoExtractCLOs
 @router.post("/clos/auto-extract", response_model=schemas.CLOAutoExtractResponse)
 def auto_extract_clos(
     course_id: int,
@@ -260,6 +267,8 @@ def auto_extract_clos(
 
 
 # ── Concept <-> CLO links ──────────────────────────────────────────────────
+# UI→API: KnowledgeGraph.tsx · "ExtractingClos" button (handleAutoExtractClos) → outcomesService.listConceptCLOMap
+# UI→API: KnowledgeGraph.tsx · loadGraphData() → outcomesService.listConceptCLOMap
 @router.get("/catalog/{catalog_id}/concept-clo-map", response_model=list[schemas.ConceptCLOMapOut])
 def list_concept_clo_map(catalog_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Every concept in this catalog subject that has at least one CLO linked -
@@ -275,6 +284,7 @@ def list_concept_clo_map(catalog_id: int, db: Session = Depends(get_db), current
     return list(by_concept.values())
 
 
+# UI→API: KnowledgeGraph.tsx · checked() → outcomesService.setConceptCLOs
 @router.put("/catalog/{catalog_id}/concept-clo-map", response_model=schemas.ConceptCLOMapOut)
 def set_concept_clo_links(catalog_id: int, payload: schemas.ConceptCLOLinkRequest, db: Session = Depends(get_db), current_user: User = Depends(get_current_curriculum_editor)):
     """Full replace of which CLO(s) one concept addresses."""
@@ -297,6 +307,7 @@ def set_concept_clo_links(catalog_id: int, payload: schemas.ConceptCLOLinkReques
     )
 
 
+# UI→API: KnowledgeGraph.tsx · loadGraphData() → outcomesService.getOutcomesGraph
 @router.get("/catalog/{catalog_id}/graph")
 def get_catalog_outcomes_graph(catalog_id: int, current_user: User = Depends(get_current_user)):
     """The full CLO -> PLO -> GA chain plus which concepts address each CLO, read
@@ -309,6 +320,7 @@ def get_catalog_outcomes_graph(catalog_id: int, current_user: User = Depends(get
 
 
 # ── Attainment (the student's own progress up the outcome chain) ───────────
+# UI→API: OutcomeAttainment.tsx · scoreColor() → outcomesService.getMyCLOAttainment
 @router.get("/my-clo-attainment", response_model=list[schemas.CLOAttainmentOut])
 def get_my_clo_attainment(
     course_id: int,
@@ -334,6 +346,7 @@ def get_my_clo_attainment(
     ]
 
 
+# UI→API: OutcomeAttainment.tsx · scoreColor() → outcomesService.getMyPLOAttainment
 @router.get("/my-plo-attainment", response_model=list[schemas.PLOAttainmentOut])
 def get_my_plo_attainment(
     db: Session = Depends(get_db),

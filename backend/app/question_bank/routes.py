@@ -52,6 +52,7 @@ def _to_out(item: QuestionBankItem, db: Session) -> QuestionOut:
     )
 
 
+# UI→API: QuestionBank.tsx · load() → questionBankService.types
 @router.get("/{course_id}/question-bank/types", response_model=List[QuestionTypeInfo])
 def list_question_types(course_id: int):
     """The supported question types, so the UI never hardcodes the list.
@@ -64,6 +65,8 @@ def list_question_types(course_id: int):
     return [QuestionTypeInfo(key=k, label=qb.TYPE_LABELS[k]) for k in qb.QUESTION_TYPES]
 
 
+# UI→API: LiveQuiz.tsx · (module level)() → questionBankService.list
+# UI→API: QuestionBank.tsx · load() → questionBankService.list
 @router.get("/{course_id}/question-bank", response_model=List[QuestionOut])
 def list_questions(
     course_id: int,
@@ -128,6 +131,8 @@ def create_question(
     return _to_out(item, db)
 
 
+# UI→API: QuestionBank.tsx · "Approve" button (handleApprove) → questionBankService.update
+# UI→API: QuestionBank.tsx · handleSetClo() → questionBankService.update
 @router.patch("/{course_id}/question-bank/{question_id}", response_model=QuestionOut)
 def update_question(
     course_id: int,
@@ -177,6 +182,7 @@ def update_question(
     return _to_out(item, db)
 
 
+# UI→API: QuestionBank.tsx · "Approve for students" button (handleDelete) → questionBankService.remove
 @router.delete("/{course_id}/question-bank/{question_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_question(
     course_id: int,
@@ -214,6 +220,7 @@ def delete_question(
     return None
 
 
+# UI→API: QuestionBank.tsx · handleImport() → questionBankService.importFromContent
 @router.post("/{course_id}/question-bank/import", response_model=ImportResultOut)
 def import_from_generated(
     course_id: int,
@@ -276,6 +283,7 @@ def import_from_generated(
     )
 
 
+# UI→API: QuestionBank.tsx · "Writing questions" button (handleGenerate) → questionBankService.generate
 @router.post("/{course_id}/question-bank/generate", response_model=List[QuestionOut], status_code=status.HTTP_201_CREATED)
 def generate_questions(
     course_id: int,

@@ -93,6 +93,7 @@ def list_meetings(
 
 # POST /courses/{id}/meetings - the course teacher posts a meeting; students are notified in a
 # background thread so the request returns quickly.
+# UI→API: ClassStream.tsx · "Posting" button (handlePostMeeting) → meetingService.create
 @router.post("/{course_id}/meetings", response_model=MeetingResponse, status_code=status.HTTP_201_CREATED)
 def create_meeting(
     course_id: int,
@@ -159,6 +160,7 @@ def update_meeting(
 
 
 # DELETE .../meetings/{id} - owner deletes the meeting.
+# UI→API: ClassStream.tsx · "Delete" button (handleDeleteMeeting) → meetingService.remove
 @router.delete("/{course_id}/meetings/{meeting_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_meeting(
     course_id: int,

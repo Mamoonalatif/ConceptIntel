@@ -77,6 +77,7 @@ def _validate_question_ids(db: Session, course_id: int, ids: List[int]) -> List[
 
 # ─────────────────────────────── teacher ────────────────────────────────
 
+# UI→API: Exams.tsx · "Save draft" button (save) → examService.create
 @router.post("/{course_id}/exams", response_model=ExamOut, status_code=status.HTTP_201_CREATED)
 def create_exam(
     course_id: int,
@@ -103,6 +104,7 @@ def create_exam(
     return _to_out(db, exam)
 
 
+# UI→API: Exams.tsx · load() → examService.list
 @router.get("/{course_id}/exams", response_model=List[ExamOut])
 def list_exams(
     course_id: int,
@@ -118,6 +120,8 @@ def list_exams(
     return [_to_out(db, e) for e in q.order_by(Exam.created_at.desc()).all()]
 
 
+# UI→API: Exams.tsx · "Save draft" button (save) → examService.update
+# UI→API: Exams.tsx · setStatus() → examService.update
 @router.patch("/{course_id}/exams/{exam_id}", response_model=ExamOut)
 def update_exam(
     course_id: int,
@@ -182,6 +186,7 @@ def update_exam(
     return _to_out(db, exam)
 
 
+# UI→API: Exams.tsx · "Delete exam" button (remove) → examService.remove
 @router.delete("/{course_id}/exams/{exam_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_exam(
     course_id: int,
@@ -208,6 +213,7 @@ def delete_exam(
     return None
 
 
+# UI→API: Exams.tsx · body() → examService.attempts
 @router.get("/{course_id}/exams/{exam_id}/attempts", response_model=List[ExamAttemptSummary])
 def list_exam_attempts(
     course_id: int,
@@ -236,6 +242,7 @@ def list_exam_attempts(
 
 # ─────────────────────────────── student ────────────────────────────────
 
+# UI→API: Exams.tsx · "Save draft" button (save) → examService.startAttempt
 @router.post("/{course_id}/exams/{exam_id}/attempt", response_model=ExamAttemptOut, status_code=status.HTTP_201_CREATED)
 def start_exam_attempt(
     course_id: int,
@@ -293,6 +300,7 @@ def start_exam_attempt(
     )
 
 
+# UI→API: Exams.tsx · "Submit exam" button (submit) → examService.submitAttempt
 @router.post("/{course_id}/exams/{exam_id}/attempt/{attempt_id}/submit", response_model=ExamResultOut)
 def submit_exam_attempt(
     course_id: int,

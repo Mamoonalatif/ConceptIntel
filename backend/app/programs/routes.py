@@ -21,6 +21,7 @@ def _get_program_or_404(db: Session, program_id: int) -> Program:
 
 
 # GET /programs - any logged-in user; see docstring.
+# UI→API: AdminDashboard.tsx · fetchPrograms() → programService.list
 @router.get("", response_model=List[ProgramResponse])
 def list_programs(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Read-only listing for any authenticated user - used by pickers (catalog entry
@@ -29,6 +30,7 @@ def list_programs(db: Session = Depends(get_db), current_user: User = Depends(ge
 
 
 # POST /programs - admin creates a program; names must be unique.
+# UI→API: AdminDashboard.tsx · "Program Name" button (handleCreateProgram) → programService.create
 @router.post("", response_model=ProgramResponse, status_code=status.HTTP_201_CREATED)
 def create_program(
     program_in: ProgramCreate,
@@ -75,6 +77,7 @@ def update_program(
 
 
 # DELETE /programs/{id} - admin deletes a program (see docstring for catalog handling).
+# UI→API: AdminDashboard.tsx · "Delete" button (handleDeleteProgram) → programService.delete
 @router.delete("/{id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_program(
     id: int,
@@ -120,6 +123,7 @@ class ProgramCoordinatorEntry(BaseModel):
 
 
 # POST /programs/{id}/coordinators - adds the program to a user's coordinator scope.
+# UI→API: AdminDashboard.tsx · handleProgramDropdownChange() → programService.assignCoordinator
 @router.post("/{id}/coordinators", response_model=ProgramCoordinatorEntry, status_code=status.HTTP_201_CREATED)
 def assign_program_coordinator(
     id: int,
@@ -151,6 +155,8 @@ def assign_program_coordinator(
 
 
 # DELETE /programs/{id}/coordinators/{user_id} - removes that assignment.
+# UI→API: AdminDashboard.tsx · handleCourseDropdownChange() → programService.removeCoordinator
+# UI→API: AdminDashboard.tsx · handleProgramDropdownChange() → programService.removeCoordinator
 @router.delete("/{id}/coordinators/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 def remove_program_coordinator(
     id: int,
@@ -170,6 +176,7 @@ def remove_program_coordinator(
 
 
 # GET /programs/{id}/coordinators - lists coordinators of a program.
+# UI→API: AdminDashboard.tsx · fetchRequests() → programService.listCoordinators
 @router.get("/{id}/coordinators", response_model=List[ProgramCoordinatorEntry])
 def list_program_coordinators(
     id: int,

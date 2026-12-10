@@ -67,6 +67,7 @@ def _outline_response(db: Session, catalog_id: int) -> dict:
     return {"status": service.outline_status(chapters), "chapters": service.serialize_outline(chapters)}
 
 
+# UI→API: CurriculumPanel.tsx · "Refresh" button (load) → curriculumService.getOutline
 @router.get("/{course_id}/outline")
 def get_outline(course_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """The chapter/topic structure and whether it is None / Draft / Approved."""
@@ -79,6 +80,7 @@ def get_outline(course_id: int, db: Session = Depends(get_db), user: User = Depe
     return _outline_response(db, course.catalog_id)
 
 
+# UI→API: CurriculumPanel.tsx · "None'" button (handleGenerateOutline) → curriculumService.generateOutline
 @router.post("/{course_id}/outline/generate")
 def generate_outline(course_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
     """Step 1: reads the uploaded course outline and proposes chapters + topics as a DRAFT."""
@@ -107,6 +109,8 @@ def generate_outline(course_id: int, db: Session = Depends(get_db), teacher: Use
     return _outline_response(db, catalog_id)
 
 
+# UI→API: CurriculumPanel.tsx · "Approve structure" button (handleApprove) → curriculumService.saveOutline
+# UI→API: CurriculumPanel.tsx · "Save changes" button (handleSave) → curriculumService.saveOutline
 @router.put("/{course_id}/outline")
 def edit_outline(course_id: int, body: OutlineIn, db: Session = Depends(get_db),
                  teacher: User = Depends(get_current_teacher)):
@@ -120,6 +124,7 @@ def edit_outline(course_id: int, body: OutlineIn, db: Session = Depends(get_db),
     return _outline_response(db, catalog_id)
 
 
+# UI→API: CurriculumPanel.tsx · "Approve structure" button (handleApprove) → curriculumService.approveOutline
 @router.post("/{course_id}/outline/approve")
 def approve_outline(course_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
     """Step 2: confirms the structure. Content can only be uploaded against an approved outline."""
@@ -147,6 +152,8 @@ def _segment_json(r) -> dict:
             "start_char": r.start_char, "end_char": r.end_char}
 
 
+# UI→API: CurriculumPanel.tsx · "Approve structure" button (handleApprove) → curriculumService.getCoverage
+# UI→API: CurriculumPanel.tsx · "Refresh" button (load) → curriculumService.getCoverage
 @router.get("/{course_id}/coverage")
 def get_coverage(course_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
     """Per chapter: uploaded files, whether the chapter was located, and whether it is `ready`."""
@@ -154,6 +161,7 @@ def get_coverage(course_id: int, db: Session = Depends(get_db), teacher: User = 
     return {"chapters": service.chapter_coverage(db, course_id, _catalog_id(course))}
 
 
+# UI→API: CurriculumPanel.tsx · "Generate concepts for" button (handleGenerate) → curriculumService.generate
 @router.post("/{course_id}/generate", status_code=status.HTTP_202_ACCEPTED)
 def generate_concepts(course_id: int, body: GenerateIn, background_tasks: BackgroundTasks,
                       db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
@@ -188,6 +196,8 @@ def _run_safely(job_id: int) -> None:
         pass
 
 
+# UI→API: ChapterHierarchyTree.tsx · (module level)() → curriculumService.getHierarchy
+# UI→API: QuestionBank.tsx · load() → curriculumService.getHierarchy
 @router.get("/{course_id}/hierarchy")
 def get_hierarchy(course_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Approved chapters -> topics -> concepts (with each chapter's context) from the graph."""

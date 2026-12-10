@@ -17,6 +17,7 @@ logger = logging.getLogger("conceptintel.assistant")
 router = APIRouter(prefix="/assistant", tags=["AI Assistant"])
 
 
+# UI→API: AssistantPage.tsx · "New chat" button (openConversation) → assistantService.getMessages
 @router.get("/messages", response_model=List[ChatMessageResponse])
 def list_messages(
     limit: int = Query(default=50, ge=1, le=200),
@@ -37,6 +38,7 @@ def list_messages(
     return list(reversed(messages))
 
 
+# UI→API: AssistantPage.tsx · "Send" button (handleSend) → assistantService.sendMessage
 @router.post("/messages", response_model=ChatMessageResponse, status_code=status.HTTP_201_CREATED)
 def send_message(
     payload: ChatMessageCreate,
@@ -111,6 +113,8 @@ def clear_messages(
     return None
 
 
+# UI→API: AssistantPage.tsx · "New chat" button (openConversation) → assistantService.getConversations
+# UI→API: AssistantPage.tsx · refreshConversations() → assistantService.getConversations
 @router.get("/conversations", response_model=List[ConversationOut])
 def list_conversations(
     db: Session = Depends(get_db),
@@ -126,6 +130,7 @@ def list_conversations(
     )
 
 
+# UI→API: AssistantPage.tsx · "Delete chat" button (handleDeleteConversation) → assistantService.deleteConversation
 @router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_conversation(
     conversation_id: int,

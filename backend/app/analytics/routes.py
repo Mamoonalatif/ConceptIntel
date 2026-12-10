@@ -33,6 +33,7 @@ def _avg(values: List[float]) -> Optional[float]:
     return round(sum(values) / len(values), 1) if values else None
 
 
+# UI→API: AnalyticsDashboard.tsx · rateBarClass() → analyticsService.getCourseAnalytics
 @router.get("/course/{course_id}", response_model=CourseAnalyticsResponse)
 def get_course_analytics(
     course_id: int,
@@ -156,6 +157,7 @@ def get_course_analytics(
     return simple_cache.get_or_compute(f"analytics:course:{course_id}", ttl_seconds=20, compute=_compute)
 
 
+# UI→API: AnalyticsDashboard.tsx · rateBarClass() → analyticsService.getPlatformOverview
 @router.get("/platform-overview", response_model=PlatformOverviewResponse)
 def get_platform_overview(
     db: Session = Depends(get_db),
@@ -245,6 +247,7 @@ def get_platform_overview(
     return simple_cache.get_or_compute("analytics:platform-overview", ttl_seconds=30, compute=_compute)
 
 
+# UI→API: AnalyticsDashboard.tsx · rateBarClass() → analyticsService.getMyProgress
 @router.get("/my-progress", response_model=List[MyCourseProgress])
 def get_my_progress(
     db: Session = Depends(get_db),

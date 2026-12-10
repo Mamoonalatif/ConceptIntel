@@ -89,6 +89,7 @@ def _derive_prerequisite_course_id(db: Session, catalog_entry: CourseCatalog):
 # --- Course Catalog: public/authenticated read-only listing (for teacher dropdown) ---
 
 # GET /courses/catalog - any logged-in user; feeds the teacher's course-creation dropdown.
+# UI→API: TeacherDashboard.tsx · fetchCatalog() → courseService.getCatalog
 @router.get("/catalog", response_model=List[CourseCatalogResponse])
 def list_catalog(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Read-only listing of the predefined course catalog, for the teacher-facing dropdown."""
@@ -98,6 +99,8 @@ def list_catalog(db: Session = Depends(get_db), current_user: User = Depends(get
 # --- Admin: Course Catalog management ---
 
 # GET /courses/admin/catalog - lists catalog entries, limited to the coordinator's own programs.
+# UI→API: AdminDashboard.tsx · fetchRequests() → programCoordinatorService.listCatalog
+# UI→API: ProgramCoordinatorDashboard.tsx · fetchAll() → programCoordinatorService.listCatalog
 @router.get("/admin/catalog", response_model=List[CourseCatalogResponse])
 def admin_list_catalog(db: Session = Depends(get_db), scope: ProgramScope = Depends(get_current_program_coordinator)):
     query = db.query(CourseCatalog)
@@ -107,6 +110,7 @@ def admin_list_catalog(db: Session = Depends(get_db), scope: ProgramScope = Depe
 
 
 # POST /courses/admin/catalog - adds a catalog entry after checking program scope and prerequisite.
+# UI→API: ProgramCoordinatorDashboard.tsx · "Course Name" button (handleCreateCatalogEntry) → programCoordinatorService.createCatalogEntry
 @router.post("/admin/catalog", response_model=CourseCatalogResponse, status_code=status.HTTP_201_CREATED)
 def admin_create_catalog_entry(
     entry_in: CourseCatalogCreate,
@@ -130,6 +134,7 @@ def admin_create_catalog_entry(
 
 
 # PUT /courses/admin/catalog/{id} - partially updates an entry (no self-prerequisite allowed).
+# UI→API: ProgramCoordinatorDashboard.tsx · "Save" button (saveEdit) → programCoordinatorService.updateCatalogEntry
 @router.put("/admin/catalog/{id}", response_model=CourseCatalogResponse)
 def admin_update_catalog_entry(
     id: int,
@@ -157,6 +162,7 @@ def admin_update_catalog_entry(
 
 
 # DELETE /courses/admin/catalog/{id} - removes an entry within the caller's program scope.
+# UI→API: ProgramCoordinatorDashboard.tsx · "Delete" button (deleteCatalogEntry) → programCoordinatorService.deleteCatalogEntry
 @router.delete("/admin/catalog/{id}", status_code=status.HTTP_204_NO_CONTENT)
 def admin_delete_catalog_entry(
     id: int,
@@ -174,6 +180,7 @@ def admin_delete_catalog_entry(
 
 # POST /courses - a teacher creates a course from a catalog entry; name/code/prerequisite are
 # derived from the catalog and a unique enrollment code is generated.
+# UI→API: TeacherDashboard.tsx · "Error &&" button (handleCreateCourse) → courseService.create
 @router.post("", response_model=CourseResponse, status_code=status.HTTP_201_CREATED)
 def create_course(
     course_in: CourseCreate,
@@ -208,6 +215,10 @@ def create_course(
 
 
 # GET /courses/teacher/my-courses - courses owned by the logged-in teacher.
+# UI→API: AnalyticsDashboard.tsx · rateBarClass() → courseService.getTeacherCourses
+# UI→API: AppShell.tsx · handleClickOutside() → courseService.getTeacherCourses
+# UI→API: AssistantPage.tsx · load() → courseService.getTeacherCourses
+# UI→API: ContentStudioPage.tsx · load() → courseService.getTeacherCourses
 @router.get("/teacher/my-courses", response_model=List[CourseResponse])
 def get_teacher_courses(
     db: Session = Depends(get_db),
@@ -218,6 +229,10 @@ def get_teacher_courses(
 
 
 # GET /courses/all - every course (any logged-in user).
+# UI→API: AnalyticsDashboard.tsx · rateBarClass() → courseService.getAll
+# UI→API: AssistantPage.tsx · load() → courseService.getAll
+# UI→API: ContentStudioPage.tsx · load() → courseService.getAll
+# UI→API: CourseCoordinatorDashboard.tsx · fetchCourses() → courseService.getAll
 @router.get("/all", response_model=List[CourseResponse])
 def get_all_courses(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Retrieve all courses (accessible by any logged in user). A dedicated Course/
@@ -239,6 +254,8 @@ def get_all_courses(db: Session = Depends(get_db), current_user: User = Depends(
 
 
 # GET /courses/lookup/{code} - public, rate-limited preview of a course by enrollment code.
+# UI→API: EnrollmentCodeForm.tsx · handleBlur() → courseService.lookupByCode
+# UI→API: JoinCourse.tsx · (module level)() → courseService.lookupByCode
 @router.get("/lookup/{enrollment_code}", response_model=CourseLookupResponse)
 def lookup_course_by_code(
     enrollment_code: str,
@@ -259,6 +276,10 @@ def lookup_course_by_code(
 
 
 # GET /courses/{id} - course details, only for users with access (teacher/enrolled/oversight).
+# UI→API: CourseDetail.tsx · "Try Again" button (fetchData) → courseService.getDetails
+# UI→API: CourseSchedule.tsx · load() → courseService.getDetails
+# UI→API: KnowledgeGraph.tsx · loadGraphData() → courseService.getDetails
+# UI→API: QuestionBank.tsx · load() → courseService.getDetails
 @router.get("/{id}", response_model=CourseResponse)
 def get_course_details(
     id: int,
@@ -278,6 +299,7 @@ def get_course_details(
 # GET /courses/{id}/outline-template - a Word course-outline template in the HEC / NCEAC
 # layout (CLOs with Bloom's level + PLO, weekly plan, assessment scheme), pre-filled with
 # what is known about this course. Teachers and oversight roles only - not students.
+# UI→API: CourseDetail.tsx · "Download template" button (handleDownloadOutlineTemplate) → courseService.downloadOutlineTemplate
 @router.get("/{id}/outline-template")
 def download_outline_template(
     id: int,
@@ -313,6 +335,9 @@ def download_outline_template(
 
 
 # PUT /courses/{id} - the owning teacher edits their course; changing the catalog re-derives name/code/prerequisite.
+# UI→API: CourseDetail.tsx · "Enroll" button (handleSaveEnrollment) → courseService.update
+# UI→API: CourseDetail.tsx · "Join link" button (handleCopyJoinLink) → courseService.update
+# UI→API: TeacherDashboard.tsx · "Overlapping avatar" button (handleSetThemeColor) → courseService.update
 @router.put("/{id}", response_model=CourseResponse)
 def update_course(
     id: int,
@@ -385,6 +410,8 @@ def regenerate_enrollment_code(
 # --- Admin: full control over any course instance ---
 
 # PUT /courses/admin/{id} - admin/coordinator update with scope checks; see docstring.
+# UI→API: CourseCoordinatorDashboard.tsx · "Save" button (saveEdit) → courseCoordinatorService.updateCourse
+# UI→API: ProgramCoordinatorDashboard.tsx · updateCoursePrerequisite() → programCoordinatorService.updateCourse
 @router.put("/admin/{id}", response_model=CourseResponse)
 def admin_update_course(
     id: int,
@@ -458,6 +485,7 @@ def admin_update_course(
 
 
 # DELETE /courses/admin/{id} - deletes any course inside the caller's program scope.
+# UI→API: ProgramCoordinatorDashboard.tsx · "Delete" button (deleteCourse) → programCoordinatorService.deleteCourse
 @router.delete("/admin/{id}", status_code=status.HTTP_204_NO_CONTENT)
 def admin_delete_course(
     id: int,
@@ -498,6 +526,8 @@ def _assert_course_program_in_scope(db: Session, scope: ProgramScope, course: Co
 
 
 # POST .../catalog/{id}/coordinator - assigns a course coordinator to a subject (see docstring).
+# UI→API: AdminDashboard.tsx · handleCourseDropdownChange() → programCoordinatorService.assignCourseCoordinator
+# UI→API: ProgramCoordinatorDashboard.tsx · raw() → programCoordinatorService.assignCourseCoordinator
 @router.post("/admin/catalog/{catalog_id}/coordinator", status_code=status.HTTP_201_CREATED)
 def assign_course_coordinator(
     catalog_id: int,
@@ -540,6 +570,9 @@ def assign_course_coordinator(
 
 
 # DELETE .../catalog/{id}/coordinator/{user_id} - unassigns a coordinator from a subject.
+# UI→API: AdminDashboard.tsx · handleCourseDropdownChange() → programCoordinatorService.removeCourseCoordinator
+# UI→API: AdminDashboard.tsx · handleProgramDropdownChange() → programCoordinatorService.removeCourseCoordinator
+# UI→API: ProgramCoordinatorDashboard.tsx · "Unassign" button (removeCourseCoordinator) → programCoordinatorService.removeCourseCoordinator
 @router.delete("/admin/catalog/{catalog_id}/coordinator/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 def remove_course_coordinator(
     catalog_id: int,
@@ -563,6 +596,9 @@ def remove_course_coordinator(
 
 
 # GET .../catalog/{id}/coordinators - lists coordinators assigned to a subject.
+# UI→API: AdminDashboard.tsx · fetchRequests() → programCoordinatorService.listCourseCoordinators
+# UI→API: ProgramCoordinatorDashboard.tsx · myCourses() → programCoordinatorService.listCourseCoordinators
+# UI→API: ProgramCoordinatorDashboard.tsx · refreshCourseCoordinators() → programCoordinatorService.listCourseCoordinators
 @router.get("/admin/catalog/{catalog_id}/coordinators", response_model=List[CourseCoordinatorEntry])
 def list_course_coordinators(
     catalog_id: int,

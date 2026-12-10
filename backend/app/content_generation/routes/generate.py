@@ -1,0 +1,210 @@
+"""Generate learning material for a concept (mounted under /courses).
+
+Endpoints:
+  POST /courses/{course_id}/content/generate        - generate one item synchronously (201)
+  POST /courses/{course_id}/content/generate-async  - queue a background generation job (202)
+"""
+import json
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.courses.access import get_course_or_404 as _get_course_or_404
+from app.core import quota
+from app.database.connection import get_db
+from app.database.models import ContentGenerationJob, GeneratedContent, CLO, User
+from app.content_generation.schemas import GenerateContentRequest, GeneratedContentOut, GenerationJobOut
+from app.content_generation import service as generation_service
+from app.content_generation.jobs import run_generation_job
+from app.content_generation.routes.common import _to_out, _resolve_target_concept
+from app.auth.routes import get_current_teacher
+from app.rag.retrieval import retrieve_for_concept, format_excerpts
+from app.content_processing.pipeline_service import get_course_outline_text
+
+router = APIRouter()
+
+
+@router.post("/{course_id}/content/generate", response_model=GeneratedContentOut, status_code=status.HTTP_201_CREATED)
+def generate_content(
+    course_id: int,
+    payload: GenerateContentRequest,
+    db: Session = Depends(get_db),
+    current_teacher: User = Depends(get_current_teacher),
+):
+    """Generates one learning-material item (flashcards/MCQs/quiz/study guide) for
+    a single knowledge-graph concept and stores it as PendingReview - nothing is
+    visible to students until a teacher approves it (see the /review endpoint)."""
+    course = _get_course_or_404(db, course_id)
+    if course.teacher_id != current_teacher.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not the instructor of this course.")
+    if not course.catalog_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This course has no catalog entry / concept graph yet.")
+    quota.check_and_increment(db, current_teacher.id)
+    db.commit()  # counted the instant it clears the cap, regardless of what happens below
+
+    target = _resolve_target_concept(course.catalog_id, payload)
+    node_id = target["node_id"]
+    concept_name = target["name"]
+    description = target["description"]
+    parent_name = target["parent_name"]
+
+    # Ground the generation in the course's own uploaded material. Deliberately
+    # best-effort: a course with nothing uploaded yet, or an embedding backend that is
+    # briefly unavailable, should still be able to generate from the concept
+    # description rather than failing the request outright.
+    # A document supplied with this request wins outright: the teacher picked it for
+    # THIS generation, so retrieving the course's own material as well would only
+    # dilute it. Same rule as the async path in jobs.py.
+    source_text = (payload.source_text or "").strip()
+    excerpts = ""
+    excerpt_count = 0
+    if not source_text and payload.use_course_material:
+        try:
+            hits = retrieve_for_concept(db, course_id, concept_name, description)
+            # Combined material teaches the prerequisite too, so it needs that
+            # concept's excerpts as well - otherwise the foundation half is written
+            # from the model's general knowledge while the rest is grounded.
+            if target["combine"] and parent_name:
+                seen = {h.get("chunk_id") for h in hits}
+                for h in retrieve_for_concept(db, course_id, parent_name, target["parent_description"]):
+                    if h.get("chunk_id") not in seen:
+                        hits.append(h)
+                        seen.add(h.get("chunk_id"))
+            excerpts = format_excerpts(hits)
+            excerpt_count = len(hits)
+        except Exception as e:
+            print(f"Warning: retrieval failed for concept '{concept_name}', generating ungrounded: {str(e)}")
+
+    # A combined set covers two concepts, so its title has to say so - otherwise a
+    # teacher's library shows two identically-named sets that behave differently.
+    subject = f"{parent_name} + {concept_name}" if target["combine"] and parent_name else concept_name
+    # The course outline is scope, not source material. It never enters RAG (see
+    # app/rag/pipeline.py) precisely because its chunks match every query; passed here
+    # whole, the same document tells the model which aspects of the concept this course
+    # actually reaches. Concept extraction already uses it the same way.
+    course_outline = ""
+    try:
+        course_outline = get_course_outline_text(db, course_id)
+    except Exception as e:
+        print(f"Warning: could not load the course outline for course {course_id}: {str(e)}")
+
+    # The single CLO the teacher explicitly picked for THIS item (the "Link to CLO"
+    # dropdown) - fetched once here so flashcards/MCQ/study-guide generation can
+    # actually target it, not just record it on the row after the fact.
+    target_clo = None
+    if payload.clo_id:
+        clo_row = db.query(CLO).filter(CLO.id == payload.clo_id, CLO.catalog_id == course.catalog_id).first()
+        if clo_row:
+            target_clo = {"code": clo_row.code, "title": clo_row.title, "description": clo_row.description or ""}
+
+    shared = dict(
+        difficulty=payload.difficulty,
+        rag_context=excerpts,
+        parent_concept=parent_name,
+        parent_description=target["parent_description"],
+        combine_with_parent=target["combine"],
+        course_outline=course_outline,
+        language=payload.language,
+        source_text=source_text,
+    )
+
+    try:
+        if payload.content_type == "flashcard":
+            result = generation_service.generate_flashcards(
+                concept_name, description, payload.card_count, clo=target_clo, **shared
+            )
+            title = f"Flashcards: {subject}"
+        elif payload.content_type in ("mcq", "quiz"):
+            result = generation_service.generate_mcq(
+                concept_name, description, payload.question_count,
+                question_styles=payload.question_styles,
+                import_existing=payload.import_existing and bool(source_text),
+                clo=target_clo, **shared
+            )
+            title = f"{'Quiz' if payload.content_type == 'quiz' else 'Practice MCQs'}: {subject}"
+        elif payload.content_type == "assignment":
+            clos = [
+                {"code": c.code, "title": c.title}
+                for c in db.query(CLO).filter(CLO.catalog_id == course.catalog_id).order_by(CLO.code.asc()).all()
+            ]
+            result = generation_service.generate_assignment(
+                concept_name, description, clos=clos, criteria_count=payload.criteria_count, **shared
+            )
+            title = f"Assignment: {subject}"
+        else:  # study_guide
+            result = generation_service.generate_study_guide(
+                concept_name, description, clo=target_clo, **shared
+            )
+            title = f"Study Guide: {subject}"
+    except RuntimeError as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+    item = GeneratedContent(
+        course_id=course_id, catalog_id=course.catalog_id,
+        concept_node_id=node_id, concept_name=concept_name,
+        content_type=payload.content_type, title=title, payload_json=json.dumps(result),
+        difficulty=payload.difficulty,
+        # A supplied document counts as one grounding source, otherwise the library
+        # would badge a document-grounded set "Ungrounded".
+        grounded_excerpts=excerpt_count or (1 if source_text else 0),
+        language=payload.language,
+        clo_id=payload.clo_id,
+        created_by_teacher_id=current_teacher.id,
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return _to_out(item, db)
+
+
+# UI→API: ContentGeneration.tsx · "Generating" button (handleGenerate) → contentGenerationService.generateAsync
+# UI→API: KnowledgeGraph.tsx · "Busy" button (handleGenerateFromGraph) → contentGenerationService.generateAsync
+@router.post("/{course_id}/content/generate-async", response_model=GenerationJobOut, status_code=status.HTTP_202_ACCEPTED)
+def generate_content_async(
+    course_id: int,
+    payload: GenerateContentRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_teacher: User = Depends(get_current_teacher),
+):
+    """Queues a generation job and returns immediately with its id.
+
+    This is the path the UI uses. The synchronous /content/generate endpoint is kept
+    for scripts and for the in-graph quick action, but a 30-90 second HTTP request is
+    the wrong shape for the main flow: it makes the teacher watch a spinner, loses the
+    work on a refresh, and can be killed by a gateway timeout AFTER the model has
+    already been paid for.
+
+    Validation that can fail fast (course ownership, concept exists, prerequisite
+    present) happens HERE rather than in the job, so an impossible request is rejected
+    while the teacher is still looking at the form instead of surfacing minutes later
+    as a failed job.
+    """
+    course = _get_course_or_404(db, course_id)
+    if course.teacher_id != current_teacher.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not the instructor of this course.")
+    if not course.catalog_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This course has no catalog entry / concept graph yet.")
+    quota.check_and_increment(db, current_teacher.id)
+    db.commit()
+
+    # Raises 400/404 on an impossible request before anything is queued.
+    target = _resolve_target_concept(course.catalog_id, payload)
+
+    job = ContentGenerationJob(
+        course_id=course_id,
+        teacher_id=current_teacher.id,
+        status="Queued",
+        stage="Queued",
+        concept_node_id=target["node_id"],
+        concept_name=target["name"],
+        content_type=payload.content_type,
+        difficulty=payload.difficulty,
+        request_json=json.dumps(payload.model_dump()),
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    background_tasks.add_task(run_generation_job, job.id)
+    return GenerationJobOut.model_validate(job)

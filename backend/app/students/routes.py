@@ -22,6 +22,7 @@ def _submission_status(assignment: Assignment, submission: Optional[AssignmentSu
 
 
 # GET /students/me/todo - builds the student's to-do list (see docstring for sort/filter).
+# UI→API: ToDoList.tsx · fetchItems() → studentService.getTodo
 @router.get("/me/todo", response_model=List[TodoItem])
 def get_my_todo(
     sort: str = Query("due_date", pattern="^(due_date|course)$"),

@@ -148,6 +148,7 @@ def _lookup_concept_node(catalog_id: int, concept_node_id: str) -> dict:
 # before ever reaching the intended handler.
 
 
+# UI→API: RevisionPlan.tsx · "For" button (handleMakeGame) → gameService.generate
 @router.post(
     "/course/{course_id}/generate",
     response_model=GeneratedGameOut,
@@ -270,6 +271,7 @@ def _run_game_job(course_id: int, catalog_id: int, user_id: int, node_id: str, c
         db.close()
 
 
+# UI→API: ConceptGames.tsx · "Building your game" button (handleGenerate) → gameService.generateAsync
 @router.post("/course/{course_id}/generate-async", status_code=status.HTTP_202_ACCEPTED)
 def generate_game_async(
     course_id: int,
@@ -294,6 +296,8 @@ def generate_game_async(
     return {"status": "queued", "concept_name": concept_name}
 
 
+# UI→API: ConceptGames.tsx · "Building your game" button (handleGenerate) → gameService.list
+# UI→API: ConceptGames.tsx · fetchConcepts() → gameService.list
 @router.get("/course/{course_id}", response_model=list[GeneratedGameOut])
 def list_course_games(
     course_id: int,
@@ -326,6 +330,9 @@ def get_game(
     return GeneratedGameOut.model_validate(game)
 
 
+# UI→API: ConceptGames.tsx · "Play here" button (handlePlayHere) → gameService.fetchHtml
+# UI→API: GamePlayerPage.tsx · (module level)() → gameService.fetchHtml
+# UI→API: RevisionPlan.tsx · "For" button (handleMakeGame) → gameService.fetchHtml
 @router.get("/{game_id}/play", response_class=HTMLResponse)
 def get_game_html(
     game_id: int,
@@ -411,6 +418,7 @@ def get_game_html(
     )
 
 
+# UI→API: GamePlayerPage.tsx · onMessage() → gameService.recordPlay
 @router.post("/{game_id}/play", response_model=GamePlayOut, status_code=status.HTTP_201_CREATED)
 def record_game_play(
     game_id: int,

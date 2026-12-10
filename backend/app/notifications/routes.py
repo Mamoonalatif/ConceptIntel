@@ -18,6 +18,8 @@ router = APIRouter(prefix="/notifications", tags=["Notifications"])
 
 
 # GET /notifications - paginated list (see docstring).
+# UI→API: NotificationBell.tsx · fetchList() → notificationService.list
+# UI→API: NotificationBell.tsx · pollForNew() → notificationService.list
 @router.get("", response_model=NotificationListResponse)
 def list_notifications(
     unread_only: bool = False,
@@ -77,6 +79,7 @@ def _get_owned_notification(db: Session, notification_id: int, user_id: int) -> 
 
 
 # PATCH /notifications/{id}/read - marks one notification read and stamps read_at.
+# UI→API: NotificationBell.tsx · handleItemClick() → notificationService.markRead
 @router.patch("/{notification_id}/read", response_model=NotificationResponse)
 def mark_read(
     notification_id: int,
@@ -93,6 +96,7 @@ def mark_read(
 
 
 # POST /notifications/read-all - marks all of the user's unread notifications read in one query.
+# UI→API: NotificationBell.tsx · "Mark all read" button (handleMarkAllRead) → notificationService.markAllRead
 @router.post("/read-all", response_model=BulkActionResponse)
 def mark_all_read(
     db: Session = Depends(get_db),
@@ -108,6 +112,7 @@ def mark_all_read(
 
 
 # DELETE /notifications/read - (see docstring).
+# UI→API: NotificationBell.tsx · "Clear" button (handleClearRead) → notificationService.clearRead
 @router.delete("/read", response_model=BulkActionResponse)
 def clear_read_notifications(
     db: Session = Depends(get_db),
@@ -126,6 +131,7 @@ def clear_read_notifications(
 
 
 # DELETE /notifications/{id} - deletes one notification.
+# UI→API: NotificationBell.tsx · "Delete" button (handleDelete) → notificationService.remove
 @router.delete("/{notification_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_notification(
     notification_id: int,

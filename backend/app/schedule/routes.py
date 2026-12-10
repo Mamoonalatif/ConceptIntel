@@ -16,6 +16,7 @@ router = APIRouter(prefix="/schedule", tags=["Course Schedule"])
 
 # Returns the course only if the caller is its teacher, otherwise 404.
 # POST /schedule/course/{id}/generate - AI builds the schedule from the uploaded outline (see docstring).
+# UI→API: CourseSchedule.tsx · "Generating" button (handleGenerate) → scheduleService.generate
 @router.post("/course/{course_id}/generate", response_model=CourseScheduleResponse)
 def generate_schedule(
     course_id: int,
@@ -31,6 +32,7 @@ def generate_schedule(
 
 
 # PUT /schedule/course/{id} - teacher saves a hand-edited list of sessions.
+# UI→API: CourseSchedule.tsx · "Saving" button (handleSave) → scheduleService.update
 @router.put("/course/{course_id}", response_model=CourseScheduleResponse)
 def update_schedule(
     course_id: int,
@@ -48,6 +50,7 @@ def update_schedule(
 
 
 # GET /schedule/course/{id} - the stored schedule for anyone with course access (404 if none yet).
+# UI→API: CourseSchedule.tsx · load() → scheduleService.getApproved
 @router.get("/course/{course_id}", response_model=CourseScheduleResponse)
 def get_schedule(
     course_id: int,
@@ -67,6 +70,7 @@ def get_schedule(
 
 
 # GET /schedule/course/{id}/today - this week's topics (see docstring).
+# UI→API: TodayTeachingWidget.tsx · (module level)() → scheduleService.getToday
 @router.get("/course/{course_id}/today", response_model=TodayTopicsResponse)
 def get_today_topics(
     course_id: int,

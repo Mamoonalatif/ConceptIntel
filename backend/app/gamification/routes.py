@@ -17,6 +17,7 @@ router = APIRouter(prefix="/courses", tags=["Gamification"])
 catalog_router = APIRouter(prefix="/gamification", tags=["Gamification"])
 
 
+# UI→API: Gamification.tsx · (module level)() → gamificationService.getLeaderboard
 @router.get("/{course_id}/gamification/leaderboard", response_model=list[LeaderboardEntry])
 def get_leaderboard(
     course_id: int,
@@ -49,6 +50,7 @@ def get_leaderboard(
     return simple_cache.get_or_compute(f"gamification:leaderboard:{course_id}", ttl_seconds=10, compute=_compute)
 
 
+# UI→API: Gamification.tsx · (module level)() → gamificationService.getMySummary
 @router.get("/{course_id}/gamification/my-summary", response_model=MyGamificationSummary)
 def get_my_summary(
     course_id: int,
@@ -76,6 +78,7 @@ def get_my_summary(
     )
 
 
+# UI→API: Gamification.tsx · (module level)() → gamificationService.listAllBadges
 @catalog_router.get("/badges", response_model=list[BadgeOut])
 def list_all_badges(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """The full badge catalog (earned or not) - lets students see what's still

@@ -13,6 +13,7 @@ router = APIRouter(prefix="/contact", tags=["Contact"])
 
 
 # POST /contact - no login required; see docstring for the SMTP-not-configured behaviour.
+# UI→API: LandingPage.tsx · "ContactForm" button (handleContactSubmit) → contactService.send
 @router.post("", response_model=ContactMessageResponse)
 def submit_contact_message(payload: ContactMessageCreate):
     """Public (no-auth) contact form submission - forwards the message to the

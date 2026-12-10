@@ -70,6 +70,7 @@ def _get_course(db: Session, course_id: int, user: User) -> Course:
     return course
 
 
+# UI→API: PracticeHub.tsx · "Start mock test" button (startMock) → practiceService.startMock
 @router.post("/{course_id}/practice/mock-test", response_model=MockTestOut, status_code=status.HTTP_201_CREATED)
 def start_mock_test(
     course_id: int,
@@ -96,6 +97,7 @@ def start_mock_test(
     )
 
 
+# UI→API: PracticeHub.tsx · "Submit mock test" button (submit) → practiceService.submitMock
 @router.post("/{course_id}/practice/mock-test/submit")
 def submit_mock_test(
     course_id: int,
@@ -169,6 +171,7 @@ def submit_mock_test(
     return result
 
 
+# UI→API: PracticeHub.tsx · load() → practiceService.analytics
 @router.get("/{course_id}/practice/analytics")
 def practice_analytics(
     course_id: int,
@@ -182,6 +185,7 @@ def practice_analytics(
     return practice_service.build_analytics(db, current_user.id, course_id, days=days)
 
 
+# UI→API: PracticeHub.tsx · load() → practiceService.bankSize
 @router.get("/{course_id}/practice/bank-size")
 def bank_size(
     course_id: int,

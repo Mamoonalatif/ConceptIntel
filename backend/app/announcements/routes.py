@@ -88,6 +88,7 @@ def list_announcements(
 
 # POST /courses/{id}/announcements - the course teacher posts; students are notified in a
 # background thread so the request returns quickly.
+# UI→API: ClassStream.tsx · "Post" button (handlePost) → announcementService.create
 @router.post("/{course_id}/announcements", response_model=AnnouncementResponse, status_code=status.HTTP_201_CREATED)
 def create_announcement(
     course_id: int,
@@ -125,6 +126,7 @@ def _get_owned_announcement(db: Session, course_id: int, announcement_id: int, t
 
 
 # PATCH .../announcements/{id} - owner edits the text.
+# UI→API: ClassStream.tsx · "Save" button (saveEdit) → announcementService.update
 @router.patch("/{course_id}/announcements/{announcement_id}", response_model=AnnouncementResponse)
 def update_announcement(
     course_id: int,
@@ -142,6 +144,7 @@ def update_announcement(
 
 
 # DELETE .../announcements/{id} - owner deletes it.
+# UI→API: ClassStream.tsx · "Delete" button (handleDeleteAnnouncement) → announcementService.remove
 @router.delete("/{course_id}/announcements/{announcement_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_announcement(
     course_id: int,

@@ -1,0 +1,89 @@
+"""Neo4jService mixin: PREREQUISITE relationship writes (single, bulk, delete) and the
+parent/child (prerequisite/dependent) reads for one concept."""
+from typing import List, Dict, Any
+
+
+class PrerequisiteEdgeMixin:
+    """PREREQUISITE edge operations. Relies on `self.query` / `self._ensure_connected` /
+    `self.driver` from Neo4jConnectionMixin."""
+
+    def create_prerequisite_relationship(self, catalog_id: int, source_name: str, target_name: str):
+        """Create a PREREQUISITE directed relationship from source to target concept."""
+        query = """
+        MATCH (src:Concept {catalog_id: $catalog_id, name: $source_name})
+        MATCH (tgt:Concept {catalog_id: $catalog_id, name: $target_name})
+        MERGE (src)-[r:PREREQUISITE]->(tgt)
+        RETURN r
+        """
+        params = {
+            "catalog_id": catalog_id,
+            "source_name": source_name.strip(),
+            "target_name": target_name.strip()
+        }
+        self.query(query, params)
+
+    def create_prerequisite_relationships_bulk(self, catalog_id: int, pairs: List[Dict[str, str]]):
+        """Create many PREREQUISITE relationships in a single statement. `pairs`
+        items need source_name/target_name. A pair naming a concept that doesn't
+        exist is skipped by the MATCH, exactly as the single-item version is."""
+        if not pairs:
+            return
+        query = """
+        UNWIND $rows AS row
+        MATCH (src:Concept {catalog_id: $catalog_id, name: row.source_name})
+        MATCH (tgt:Concept {catalog_id: $catalog_id, name: row.target_name})
+        MERGE (src)-[:PREREQUISITE]->(tgt)
+        """
+        rows = [
+            {"source_name": p["source_name"].strip(), "target_name": p["target_name"].strip()}
+            for p in pairs
+        ]
+        self.query(query, {"catalog_id": catalog_id, "rows": rows}, raise_on_error=True)
+
+    def delete_relationship(self, catalog_id: int, source_id: str, target_id: str):
+        """Delete a specific relationship between two nodes."""
+        query = """
+        MATCH (src:Concept {catalog_id: $catalog_id, id: $source_id})-[r:PREREQUISITE]->(tgt:Concept {catalog_id: $catalog_id, id: $target_id})
+        DELETE r
+        """
+        self.query(query, {"catalog_id": catalog_id, "source_id": source_id, "target_id": target_id})
+
+    def get_concept_parents(self, catalog_id: int, node_id: str) -> List[Dict[str, Any]]:
+        """Direct prerequisites of a concept - its 'parents' in teaching order.
+
+        Edge direction in this schema is prerequisite -> dependent (see
+        create_prerequisite_relationship), so a parent of X is the SOURCE of an edge
+        pointing at X. Ordered by importance_score so a caller that only wants one
+        parent gets the most foundational.
+
+        Used by content generation's "generate for this concept's parent" action:
+        when a student is failing X, the useful material is often about the thing X
+        depends on, not about X again.
+        """
+        self._ensure_connected()
+        if not self.driver:
+            return []
+        return self.query(
+            """
+            MATCH (parent:Concept {catalog_id: $catalog_id})-[:PREREQUISITE]->(c:Concept {catalog_id: $catalog_id, id: $node_id})
+            RETURN parent.id AS id, parent.name AS name, parent.description AS description,
+                   parent.difficulty AS difficulty, parent.importance_score AS importance_score
+            ORDER BY parent.importance_score DESC, parent.name ASC
+            """,
+            {"catalog_id": catalog_id, "node_id": node_id},
+        )
+
+    def get_concept_children(self, catalog_id: int, node_id: str) -> List[Dict[str, Any]]:
+        """Concepts that list this one as a prerequisite - the dependents."""
+        self._ensure_connected()
+        if not self.driver:
+            return []
+        return self.query(
+            """
+            MATCH (c:Concept {catalog_id: $catalog_id, id: $node_id})-[:PREREQUISITE]->(child:Concept {catalog_id: $catalog_id})
+            RETURN child.id AS id, child.name AS name, child.description AS description,
+                   child.difficulty AS difficulty, child.importance_score AS importance_score
+            ORDER BY child.importance_score DESC, child.name ASC
+            """,
+            {"catalog_id": catalog_id, "node_id": node_id},
+        )

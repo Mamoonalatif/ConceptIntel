@@ -118,6 +118,7 @@ def list_materials(
 
 # POST /courses/{id}/materials - the course teacher posts a material (optional file/link), then
 # students are notified in a background thread so the request returns quickly.
+# UI→API: ClassStream.tsx · "Posting" button (handlePostMaterial) → materialService.create
 @router.post("/{course_id}/materials", response_model=MaterialResponse, status_code=status.HTTP_201_CREATED)
 def create_material(
     course_id: int,
@@ -190,6 +191,7 @@ def update_material(
 
 
 # DELETE .../materials/{id} - owner deletes it; the stored file is removed best-effort.
+# UI→API: ClassStream.tsx · "Delete" button (handleDeleteMaterial) → materialService.remove
 @router.delete("/{course_id}/materials/{material_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_material(
     course_id: int,
@@ -209,6 +211,7 @@ def delete_material(
 
 
 # GET .../materials/{id}/download - streams the attachment to users with course access.
+# UI→API: ClassStream.tsx · "Posting" button (handlePostMeeting) → materialService.downloadAttachmentUrl
 @router.get("/{course_id}/materials/{material_id}/download")
 def download_material_attachment(
     course_id: int,

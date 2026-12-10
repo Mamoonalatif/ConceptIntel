@@ -53,6 +53,7 @@ def _try_trigger_airflow(job_id: int) -> bool:
         return False
 
 
+# UI→API: CourseDetail.tsx · "Pipeline" button (handleTriggerPipeline) → contentProcessingService.triggerPipeline
 @router.post("/trigger/{course_id}", response_model=GraphBuildJobResponse, status_code=status.HTTP_202_ACCEPTED)
 def trigger_pipeline(
     course_id: int,
@@ -110,6 +111,7 @@ def trigger_pipeline(
     return job
 
 
+# UI→API: CourseDetail.tsx · "Try Again" button (fetchData) → contentProcessingService.getJob
 @router.get("/jobs/{job_id}", response_model=GraphBuildJobResponse)
 def get_job(job_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Poll the status of a pipeline run (Queued -> ExtractingText ->
@@ -124,6 +126,8 @@ def get_job(job_id: int, db: Session = Depends(get_db), current_user: User = Dep
     return job
 
 
+# UI→API: CourseDetail.tsx · "Reject" button (handleTeacherDecision) → contentProcessingService.listJobsForCourse
+# UI→API: CourseDetail.tsx · "Try Again" button (fetchData) → contentProcessingService.listJobsForCourse
 @router.get("/jobs/course/{course_id}", response_model=List[GraphBuildJobResponse])
 def list_jobs_for_course(course_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """List all pipeline runs ever triggered for a course, newest first."""
@@ -139,6 +143,7 @@ def list_jobs_for_course(course_id: int, db: Session = Depends(get_db), current_
     )
 
 
+# UI→API: CourseDetail.tsx · "Revision" button (handleOpenReview) → contentProcessingService.getJobRevision
 @router.get("/jobs/{job_id}/revision", response_model=GraphRevisionResponse)
 def get_job_revision(job_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Convenience lookup: given a job id, fetch the revision (diff) it produced."""
@@ -156,6 +161,7 @@ def get_job_revision(job_id: int, db: Session = Depends(get_db), current_user: U
     return revision_service.serialize_revision(revision)
 
 
+# UI→API: CourseDetail.tsx · "Reject" button (handleTeacherDecision) → contentProcessingService.teacherReview
 @router.post("/revisions/{revision_id}/teacher-review", response_model=GraphRevisionResponse)
 def review_revision(
     revision_id: int,

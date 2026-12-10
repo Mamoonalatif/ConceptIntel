@@ -15,6 +15,7 @@ router = APIRouter(prefix="/courses", tags=["Class Stream"])
 
 # Fetches a course by ID or raises 404.
 # GET /courses/{id}/stream - merges the four post types into StreamItems (see docstring).
+# UI→API: ClassStream.tsx · "Shown to students - click to hide'" button (fetchItems) → streamService.list
 @router.get("/{course_id}/stream", response_model=List[StreamItem])
 def get_class_stream(
     course_id: int,

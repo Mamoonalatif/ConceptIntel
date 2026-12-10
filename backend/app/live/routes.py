@@ -143,6 +143,7 @@ def _to_session_out(db: Session, s: LiveQuizSession) -> SessionOut:
 
 # ──────────────────────────────── REST ────────────────────────────────
 
+# UI→API: LiveQuiz.tsx · "Open the room" button (create) → liveQuizService.createSession
 @router.post("/courses/{course_id}/live/sessions", response_model=SessionOut, status_code=status.HTTP_201_CREATED)
 def create_session(
     course_id: int,
@@ -185,6 +186,7 @@ def create_session(
     return _to_session_out(db, session)
 
 
+# UI→API: LiveQuiz.tsx · (module level)() → liveQuizService.listSessions
 @router.get("/courses/{course_id}/live/sessions", response_model=List[SessionOut])
 def list_sessions(
     course_id: int,
@@ -198,6 +200,7 @@ def list_sessions(
     return [_to_session_out(db, s) for s in rows]
 
 
+# UI→API: LiveQuiz.tsx · "Join" button (join) → liveQuizService.join
 @router.post("/live/join", response_model=JoinOut)
 def join_session(
     payload: JoinRequest,
