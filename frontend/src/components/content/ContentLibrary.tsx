@@ -11,6 +11,7 @@ import { EmptyStateIllustration } from '../illustrations';
 import { downloadContentHtml, downloadContentJson, printContent } from '../../lib/contentExport';
 import { apiErrorMessage } from '../../lib/apiError';
 import { ContentEditor } from './ContentEditor';
+import { badgeClassFor } from '../../lib/difficulty';
 
 // Props: course id, and whether the viewer is a teacher/manager (students only see approved items and fewer controls).
 interface ContentLibraryProps {
@@ -38,7 +39,6 @@ const STATUS_TINT: Record<string, string> = {
 const DIFF_ORDER: Record<string, number> = { Easy: 0, Medium: 1, Hard: 2 };
 
 // CSS class for a difficulty badge (defaults to medium).
-const badgeClassFor = (d: string) => `badge-${(d || 'medium').toLowerCase()}`;
 
 // Short human-readable size of an item (cards, points, rubric criteria or questions).
 const itemSize = (item: GeneratedContentItem): string => {

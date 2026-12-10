@@ -1,0 +1,211 @@
+// HTTP client: the ONE configured axios instance (base URL, auth header, 401 token refresh, GET cache).
+// Every feature service (services/*.ts) imports `api` from here. Components import services via
+// services/api.ts (a barrel that re-exports everything), so existing import paths keep working.
+import axios from 'axios';
+
+// VITE_API_URL lets a deployed build (Vercel) point at the real backend host
+// instead of the local dev server - falls back to localhost so nothing has to
+// change for local development. Exported so components that build a raw
+// download URL (Avatar.tsx, CourseDetail.tsx) don't each hardcode their own
+// copy of this same host.
+export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+
+// Shared axios instance: base URL, JSON headers and a 20s timeout. All services use it.
+const api = axios.create({
+  baseURL: API_URL,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+  // Without a timeout, a request that hangs (a dropped connection to the
+  // database, a slow network blip) never resolves or rejects - the calling
+  // button/form is left showing its loading spinner forever ("stuck in a
+  // loading loop") instead of failing and letting the user retry.
+  timeout: 20000,
+});
+
+// Inject authorization token on every request if present
+// Token is stored in localStorage ("remember me") or sessionStorage (session-only);
+// check both so requests keep working regardless of which one was used at login.
+api.interceptors.request.use(
+  (config) => {
+    const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+    if (token && config.headers) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
+  (error) => Promise.reject(error)
+);
+
+// ── Access-token refresh ─────────────────────────────────────────────────────
+// ACCESS_TOKEN_EXPIRE_MINUTES on the backend defaults to 24h; without this, a
+// session open longer than that got a hard 401 on its next request and the user
+// was bounced to /login mid-task. login()/loginWithGoogle() in AuthContext now
+// also store a long-lived refresh_token (see storeToken there) - on a 401 this
+// interceptor exchanges it for a fresh access token via POST /auth/refresh and
+// silently retries the request exactly once.
+const REFRESH_EXEMPT_PATHS = ['/auth/login', '/auth/register', '/auth/google', '/auth/refresh', '/auth/2fa/verify-login'];
+
+// Shared across every 401 that lands in the same tick, so five requests failing
+// at once trigger one refresh call, not five.
+let refreshPromise: Promise<string | null> | null = null;
+
+// Reads the refresh token from whichever storage holds the session.
+const getStoredRefreshToken = (): string | null =>
+  localStorage.getItem('refresh_token') || sessionStorage.getItem('refresh_token');
+
+/** Writes the new access token back into whichever storage currently holds the
+ *  session, mirroring the remember-me choice made at login. */
+const updateStoredAccessToken = (accessToken: string) => {
+  const store = localStorage.getItem('refresh_token') ? localStorage : sessionStorage;
+  store.setItem('token', accessToken);
+};
+
+// Removes all stored tokens (used when the session can no longer be refreshed).
+const clearStoredAuth = () => {
+  localStorage.removeItem('token');
+  localStorage.removeItem('refresh_token');
+  sessionStorage.removeItem('token');
+  sessionStorage.removeItem('refresh_token');
+};
+
+// Exchanges the refresh token for a new access token; concurrent callers share one request. Resolves null on failure.
+const refreshAccessToken = (): Promise<string | null> => {
+  if (!refreshPromise) {
+    const refreshToken = getStoredRefreshToken();
+    refreshPromise = (refreshToken
+      ? axios.post(`${API_URL}/auth/refresh`, { refresh_token: refreshToken }).then((res) => res.data.access_token)
+      : Promise.resolve(null)
+    )
+      .catch(() => null)
+      .finally(() => { refreshPromise = null; });
+  }
+  return refreshPromise;
+};
+
+// Response interceptor: on a 401, refresh the token once and retry the original request; if that fails, broadcast 'session-expired'.
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const config = error.config;
+    const isAuthExempt = !config || REFRESH_EXEMPT_PATHS.some((p) => config.url?.includes(p));
+    // A session for an unverified account: drop it and send them to verification.
+    if (
+      error.response?.status === 403 && !isAuthExempt &&
+      /verify your email/i.test(String(error.response?.data?.detail ?? ''))
+    ) {
+      clearStoredAuth();
+      window.location.assign('/verify-email');
+      return Promise.reject(error);
+    }
+    if (error.response?.status !== 401 || isAuthExempt || config._retriedAfterRefresh) {
+      return Promise.reject(error);
+    }
+    config._retriedAfterRefresh = true;
+
+    const newAccessToken = await refreshAccessToken();
+    if (!newAccessToken) {
+      // No refresh token, or the refresh token itself is invalid/expired - the
+      // session is genuinely over. AuthContext listens for this to sign the user
+      // out and redirect, rather than leaving every open tab quietly broken.
+      clearStoredAuth();
+      window.dispatchEvent(new Event('conceptintel:session-expired'));
+      return Promise.reject(error);
+    }
+
+    updateStoredAccessToken(newAccessToken);
+    config.headers = { ...config.headers, Authorization: `Bearer ${newAccessToken}` };
+    return api(config);
+  }
+);
+
+// ── GET response cache ───────────────────────────────────────────────────────
+// Every page re-fetched everything from scratch on mount, so navigating back to
+// a screen you opened seconds ago showed the same spinner all over again. This
+// wraps api.get with two things:
+//
+//   1. In-flight de-duplication - when several components mount at once and each
+//      asks for the same URL (dashboards do this constantly), they share ONE
+//      request instead of firing N identical ones.
+//   2. A short freshness window - a repeat GET for the same URL within TTL is
+//      served from memory, so going back to an already-visited page is instant.
+//
+// Correctness rules, deliberately conservative:
+//   - Only successful GETs with a JSON body are cached; downloads/blobs are not.
+//   - ANY write (post/put/patch/delete) empties the whole cache. Blunt, but it
+//     makes it impossible to show data that a mutation has just invalidated -
+//     the alternative (per-URL invalidation) is where cache bugs actually live.
+//   - The window is short, so nothing can be more than TTL out of date anyway.
+//   - The cache is in memory only: a hard refresh always re-fetches.
+const CACHE_TTL_MS = 45_000;
+
+// One cached GET response and when it was stored.
+interface CacheEntry { at: number; response: any }
+
+// In-memory cache of GET responses, and a map of requests currently in flight (for de-duplication).
+const responseCache = new Map<string, CacheEntry>();
+const inFlight = new Map<string, Promise<any>>();
+
+// Builds the cache key from URL + params, or null when caching is disabled for this call.
+const cacheKeyFor = (url: string, config?: any): string | null => {
+  // Explicit opt-out, for callers that must see live server state on every tick
+  // (status polling, "did this finish yet?" checks). Pass { cache: false }.
+  if (config?.cache === false) return null;
+  // Anything that isn't a plain JSON read is not safe (or useful) to memoize.
+  if (config?.responseType && config.responseType !== 'json') return null;
+  const params = config?.params ? JSON.stringify(config.params) : '';
+  return `${url}|${params}`;
+};
+
+/** Drops every cached GET. Called on any write, and on logout so a second user
+ *  signing in on the same browser can never see the first user's data. */
+export const clearApiCache = () => {
+  responseCache.clear();
+  inFlight.clear();
+};
+
+// Keep the original axios methods; the wrappers below add caching / invalidation around them.
+const rawGet = api.get.bind(api);
+const rawPost = api.post.bind(api);
+const rawPut = api.put.bind(api);
+const rawPatch = api.patch.bind(api);
+const rawDelete = api.delete.bind(api);
+
+// Cached GET: return a fresh cached response, share an in-flight request, or fetch and store it.
+api.get = ((url: string, config?: any) => {
+  const key = cacheKeyFor(url, config);
+  if (!key) return rawGet(url, config);
+
+  const hit = responseCache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
+    return Promise.resolve(hit.response);
+  }
+
+  const pending = inFlight.get(key);
+  if (pending) return pending;
+
+  const request = rawGet(url, config)
+    .then((response: any) => {
+      responseCache.set(key, { at: Date.now(), response });
+      return response;
+    })
+    .finally(() => {
+      inFlight.delete(key);
+    });
+
+  inFlight.set(key, request);
+  return request;
+}) as typeof api.get;
+
+// Writes invalidate everything. Cleared on the way out too (not just on success)
+// so a failed-but-partially-applied request can't leave stale reads behind.
+const invalidatingWrite = <T extends (...args: any[]) => Promise<any>>(fn: T): T =>
+  ((...args: any[]) => fn(...args).finally(() => clearApiCache())) as T;
+
+api.post = invalidatingWrite(rawPost) as typeof api.post;
+api.put = invalidatingWrite(rawPut) as typeof api.put;
+api.patch = invalidatingWrite(rawPatch) as typeof api.patch;
+api.delete = invalidatingWrite(rawDelete) as typeof api.delete;
+
+// The configured axios instance is also the default export.
+export default api;

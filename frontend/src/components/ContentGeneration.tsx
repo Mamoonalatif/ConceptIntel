@@ -16,6 +16,7 @@ import { GenerationProgressModal } from './content/GenerationProgressModal';
 // and a bare summary here.
 import { ContentBody } from './content/ContentViewers';
 import { apiErrorMessage } from '../lib/apiError';
+import { DIFFICULTIES, badgeClassFor } from '../lib/difficulty';
 
 interface ContentGenerationProps {
   courseId: number;
@@ -45,7 +46,6 @@ const TYPE_META: Record<string, TypeMeta> = {
 };
 
 // Difficulty levels offered for generated material (and for filtering concepts).
-const DIFFICULTIES = ['Easy', 'Medium', 'Hard'] as const;
 type Difficulty = (typeof DIFFICULTIES)[number];
 
 /** Mirrors MAX_SOURCE_CHARS in backend/app/content_generation/routes.py. Enforced
@@ -67,7 +67,6 @@ const QUESTION_STYLE_META: { key: QuestionStyle; label: string; blurb: string }[
 
 /** Reuses the existing global .badge-easy/.badge-medium/.badge-hard vocabulary so
  *  difficulty reads identically here and on the concept graph. */
-const badgeClassFor = (d: string) => `badge-${(d || 'medium').toLowerCase()}`;
 
 // Main component. Holds composer state (concept, type, difficulty, count, language, CLO, source text) plus the list of already generated items.
 export const ContentGeneration: React.FC<ContentGenerationProps> = ({

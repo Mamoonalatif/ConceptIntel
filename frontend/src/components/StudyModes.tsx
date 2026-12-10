@@ -11,6 +11,7 @@ import type {
 } from '../services/api';
 import { EmptyStateIllustration } from './illustrations';
 import { apiErrorMessage } from '../lib/apiError';
+import { badgeClassFor } from '../lib/difficulty';
 
 // The three drill modes.
 type Mode = 'learn' | 'test' | 'match';
@@ -23,7 +24,6 @@ interface StudyModesProps {
 }
 
 // Maps a difficulty name to its global CSS badge class (badge-easy / badge-medium / badge-hard).
-const badgeClassFor = (d: string) => `badge-${(d || 'medium').toLowerCase()}`;
 
 /**
  * Learn / Test / Match over already-approved generated material.

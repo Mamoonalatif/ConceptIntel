@@ -16,6 +16,7 @@ import { downloadContentHtml, downloadContentJson, printContent } from '../lib/c
 import { apiErrorMessage } from '../lib/apiError';
 import { EmptyStateIllustration } from '../components/illustrations';
 import { FoxSpinner } from '../components/FoxSpinner';
+import { badgeClassFor } from '../lib/difficulty';
 
 // Icon shown in the header for each content type.
 const TYPE_ICON: Record<string, React.ElementType> = {
@@ -23,7 +24,6 @@ const TYPE_ICON: Record<string, React.ElementType> = {
 };
 
 // Maps a difficulty string to its CSS badge class (defaults to "medium").
-const badgeClassFor = (d: string) => `badge-${(d || 'medium').toLowerCase()}`;
 
 /**
  * Full-screen view of a single generated item, at /content/:courseId/:contentId.

@@ -28,6 +28,7 @@ import { Nav } from '../components/landing/Nav';
 import { Footer } from '../components/landing/Footer';
 import { Reveal } from '../components/landing/Reveal';
 import { contactService } from '../services/api';
+import { sectionHeading, sectionSub } from '../lib/sectionStyles';
 
 /* ─────────────────────────────────────────────
    Shared heading pattern — every section on the homepage (Features, How It
@@ -35,8 +36,6 @@ import { contactService } from '../services/api';
    spacing combo so the page doesn't feel like it was stitched from
    differently-styled sections.
 ───────────────────────────────────────────── */
-const sectionHeading = 'text-3xl sm:text-4xl font-extrabold text-text-primary tracking-tight';
-const sectionSub = 'text-text-secondary text-base mt-3 leading-relaxed';
 
 /* ─────────────────────────────────────────────
    Hero visual featuring the Neutral Fox Mascot Starter Animation!

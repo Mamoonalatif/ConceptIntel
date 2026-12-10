@@ -9,9 +9,9 @@ import type { ConceptGame, GeneratableConcept } from '../services/api';
 import { EmptyStateIllustration } from './illustrations';
 import { apiErrorMessage } from '../lib/apiError';
 import { timeAgo } from '../lib/time';
+import { DIFFICULTIES } from '../lib/difficulty';
 
 // Difficulty choices for game generation.
-const DIFFICULTIES = ['Easy', 'Medium', 'Hard'] as const;
 type Difficulty = (typeof DIFFICULTIES)[number];
 
 interface ConceptGamesProps {

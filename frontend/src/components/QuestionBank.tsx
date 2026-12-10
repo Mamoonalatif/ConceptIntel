@@ -9,6 +9,7 @@ import { questionBankService, contentGenerationService, courseService, outcomesS
 import type { BankQuestion, QuestionType, GeneratableConcept, GeneratedContentItem, CLO, HierarchyChapter } from '../services/api';
 import { EmptyStateIllustration } from './illustrations';
 import { apiErrorMessage } from '../lib/apiError';
+import { DIFFICULTIES, badgeClassFor } from '../lib/difficulty';
 
 interface QuestionBankProps {
   courseId: number;
@@ -28,9 +29,7 @@ const TYPE_ICONS: Record<QuestionType, React.ElementType> = {
 };
 
 // Difficulty levels offered for filtering/generation.
-const DIFFICULTIES = ['Easy', 'Medium', 'Hard'] as const;
 // Maps a difficulty name to its global CSS badge class.
-const badgeClassFor = (d: string) => `badge-${(d || 'medium').toLowerCase()}`;
 
 /**
  * The teacher's library of reusable exam questions.

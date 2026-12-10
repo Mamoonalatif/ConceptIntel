@@ -28,12 +28,11 @@ import { FoxMark } from '../components/FoxMark';
 import { Nav } from '../components/landing/Nav';
 import { Footer } from '../components/landing/Footer';
 import { Reveal } from '../components/landing/Reveal';
+import { sectionHeading, sectionSub } from '../lib/sectionStyles';
 
 /* Same shared heading pattern as LandingPage.tsx so the two pages read as
    one consistent product rather than two differently-styled pages. */
 const sectionEyebrow = 'inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-primary-muted border border-primary/20 text-primary text-xs font-bold mb-4';
-const sectionHeading = 'text-3xl sm:text-4xl font-extrabold text-text-primary tracking-tight';
-const sectionSub = 'text-text-secondary text-base mt-3 leading-relaxed';
 
 // Data for the "12 modules" card grid: title, blurb, icon and gradient per card.
 const ALL_12_MODULES = [
