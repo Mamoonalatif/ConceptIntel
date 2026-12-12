@@ -8,11 +8,13 @@ import logging
 import re
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Optional
 
 from openai import OpenAI
 
 from app.config import settings
+from app.observability import record_generation
 
 logger = logging.getLogger("conceptintel.generation")
 
@@ -57,9 +59,14 @@ def _with_model_fallback(client: OpenAI) -> OpenAI:
     busy = (429, 500, 502, 503, 504)
 
     def create(*args, **kwargs):
+        # Every call is logged to Langfuse (no-op when unconfigured) with model, tokens and latency.
+        started = datetime.now(timezone.utc)
         try:
-            return original(*args, **kwargs)
+            response = original(*args, **kwargs)
+            record_generation(kwargs.get("model"), kwargs.get("messages"), response, started, datetime.now(timezone.utc))
+            return response
         except Exception as exc:  # noqa: BLE001
+            record_generation(kwargs.get("model"), kwargs.get("messages"), None, started, datetime.now(timezone.utc), error=exc)
             if getattr(exc, "status_code", None) not in busy:
                 raise
             primary = kwargs.get("model")

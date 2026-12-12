@@ -1,5 +1,6 @@
 """Neo4j connection handling for Neo4jService: lazy connect, rate-limited reconnect,
 session access and the generic `query` helper every other graph operation goes through."""
+import re
 import os
 import time
 import logging
@@ -14,6 +15,11 @@ from app.config import settings
 os.environ["SSL_CERT_FILE"] = certifi.where()
 
 logger = logging.getLogger("conceptintel.graph")
+
+# Whole-catalog graph reads cached for a short time: {catalog_id: (monotonic_time, graph)}. Cleared on any write.
+GRAPH_CACHE: dict = {}
+_WRITE_CYPHER = re.compile(r'\b(CREATE|MERGE|SET|DELETE|REMOVE|DETACH)\b', re.I)
+
 
 # How long to wait before retrying a failed Neo4j connection. Long enough that a
 # genuinely-down database doesn't add a connection attempt's latency to every
@@ -111,7 +117,11 @@ class Neo4jConnectionMixin:
         try:
             with self.get_session() as session:
                 result = session.run(query_str, parameters or {})
-                return [record.data() for record in result]
+                rows = [record.data() for record in result]
+            if _WRITE_CYPHER.search(query_str):
+                # Any write makes the cached whole-graph reads stale - drop them all (see catalog_reads).
+                GRAPH_CACHE.clear()
+            return rows
         except Exception as e:
             # _ensure_connected() only helps when self.driver is already None - it
             # does nothing for a driver that connected fine at some point but has

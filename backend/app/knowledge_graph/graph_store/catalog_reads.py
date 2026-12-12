@@ -1,6 +1,13 @@
 """Neo4jService mixin: whole-catalog graph reads (nodes+edges for the graph view, and the
 count/difficulty stats)."""
+import time
 from typing import List, Dict, Any
+
+from app.knowledge_graph.graph_store.connection import GRAPH_CACHE
+
+# Seconds a cached graph may be served. Writes clear it at once; this only bounds staleness if another
+# process (a second worker) edited the graph.
+GRAPH_CACHE_TTL = 60.0
 
 
 class CatalogGraphReadMixin:
@@ -30,6 +37,10 @@ class CatalogGraphReadMixin:
                c.learning_outcomes AS learning_outcomes,
                c.material AS material
         """
+        hit = GRAPH_CACHE.get(catalog_id)
+        if hit and time.monotonic() - hit[0] < GRAPH_CACHE_TTL:
+            # Copies, so a caller that edits the nodes it was handed can't corrupt later requests.
+            return {"nodes": [dict(n) for n in hit[1]["nodes"]], "edges": [dict(e) for e in hit[1]["edges"]]}
         nodes_res = self.query(node_query, {"catalog_id": catalog_id}, raise_on_error=strict)
 
         rel_query = """
@@ -38,10 +49,13 @@ class CatalogGraphReadMixin:
         """
         edges_res = self.query(rel_query, {"catalog_id": catalog_id}, raise_on_error=strict)
 
-        return {
+        graph = {
             "nodes": nodes_res,
             "edges": [{"id": f"{e['source']}->{e['target']}", "source": e["source"], "target": e["target"]} for e in edges_res]
         }
+        if nodes_res:  # never cache an empty result: it may just mean Neo4j was briefly unreachable
+            GRAPH_CACHE[catalog_id] = (time.monotonic(), {"nodes": [dict(n) for n in nodes_res], "edges": [dict(e) for e in graph["edges"]]})
+        return graph
 
     def get_graph_stats(self, catalog_id: int) -> Dict[str, Any]:
         """Return analytics stats for a catalog course's shared graph."""

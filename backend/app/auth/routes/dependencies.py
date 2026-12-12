@@ -8,12 +8,14 @@ Other routers import these (via `app.auth.routes`) to protect their own endpoint
   (`resolve_program_ids`, `resolve_catalog_ids`; None means unrestricted/admin).
 - `get_current_course_manager`: admin / program coordinator / course coordinator.
 """
+import time
 from dataclasses import dataclass
 from typing import Optional, Set
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy.orm import Session
+from sqlalchemy import event, inspect as sa_inspect
+from sqlalchemy.orm import Session, make_transient_to_detached
 
 from app.auth.routes.common import ensure_account_usable
 from app.auth.utils import decode_access_token
@@ -23,6 +25,42 @@ from app.database.models import (
 )
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
+
+# Every authenticated request used to spend one database round trip (~70-110 ms against the remote
+# database) just loading the User row. Cache the row's column values briefly and re-attach a copy
+# to the request's session without querying. Staleness is bounded two ways: an entry is dropped the
+# moment this process flushes a change to that User, and expires after USER_CACHE_TTL seconds
+# (covers a change made by another process or a bulk UPDATE).
+USER_CACHE_TTL = 15.0
+_USER_CACHE: dict = {}
+
+
+def _cached_user(db: Session, user_id: int) -> Optional[User]:
+    hit = _USER_CACHE.get(user_id)
+    if not hit or time.monotonic() - hit[0] > USER_CACHE_TTL:
+        return None
+    try:
+        user = User(**hit[1])
+        make_transient_to_detached(user)
+        return db.merge(user, load=False)
+    except Exception:  # noqa: BLE001 - any problem: fall back to a normal query
+        _USER_CACHE.pop(user_id, None)
+        return None
+
+
+def _remember_user(user: User) -> None:
+    try:
+        cols = {a.key: getattr(user, a.key) for a in sa_inspect(User).column_attrs}
+        _USER_CACHE[user.id] = (time.monotonic(), cols)
+    except Exception:  # noqa: BLE001
+        _USER_CACHE.pop(getattr(user, "id", None), None)
+
+
+@event.listens_for(Session, "before_flush")
+def _invalidate_changed_users(session, flush_context, instances):
+    for obj in list(session.dirty) + list(session.deleted) + list(session.new):
+        if isinstance(obj, User) and getattr(obj, "id", None) is not None:
+            _USER_CACHE.pop(obj.id, None)
 
 
 def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
@@ -47,7 +85,11 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     if email is None or user_id is None:
         raise credentials_exception
 
-    user = db.query(User).filter(User.id == user_id).first()
+    user = _cached_user(db, user_id)
+    if user is None:
+        user = db.query(User).filter(User.id == user_id).first()
+        if user is not None:
+            _remember_user(user)
     if user is None:
         raise credentials_exception
     # A token minted before the account's token_version was last bumped (password

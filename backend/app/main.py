@@ -327,6 +327,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from app.profiling import install as _install_profiling
+_install_profiling(app)  # no-op unless PROFILE_REQUESTS=true
+
 # Register all feature routers; each module owns its own URL paths, all mounted under /api
 app.include_router(auth_router, prefix="/api")
 app.include_router(courses_router, prefix="/api")

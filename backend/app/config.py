@@ -49,7 +49,7 @@ class Settings:
     # Comma-separated list of origins allowed to call this API (e.g.
     # "https://conceptintel.vercel.app,https://www.mydomain.com"). Defaults cover
     # local dev only - set this in production instead of relying on "*".
-    ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:3000")
+    ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:3000")
 
     # Outbound email (Gmail SMTP with an App Password - free, no third-party signup).
     # Leave unset to skip email delivery; credentials are still shown in the API
@@ -101,6 +101,8 @@ class Settings:
     # When enabled, GENERATION_MODEL must be a bare Gemini model id Google's endpoint
     # accepts (e.g. "gemini-2.5-flash-lite"), NOT an OpenRouter-style "google/..." id.
     GEMINI_DIRECT: bool = os.getenv("GEMINI_DIRECT", "false").lower() == "true"
+    # Adds X-DB-Queries / Server-Timing headers to every response (see app/profiling.py). Dev/QA only.
+    PROFILE_REQUESTS: bool = os.getenv("PROFILE_REQUESTS", "false").lower() == "true"
     OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
     OPENROUTER_BASE_URL: str = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
     GENERATION_MODEL: str = os.getenv("GENERATION_MODEL", "moonshotai/kimi-k2")

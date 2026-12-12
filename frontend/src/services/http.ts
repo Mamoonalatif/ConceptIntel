@@ -8,7 +8,9 @@ import axios from 'axios';
 // change for local development. Exported so components that build a raw
 // download URL (Avatar.tsx, CourseDetail.tsx) don't each hardcode their own
 // copy of this same host.
-export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+// 127.0.0.1, not "localhost": on Windows "localhost" tries IPv6 (::1) first and every new connection then
+// waits ~210 ms for the fallback to IPv4 (measured: 212 ms vs 2 ms to connect). Deployed builds set VITE_API_URL.
+export const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
 
 // Shared axios instance: base URL, JSON headers and a 20s timeout. All services use it.
 const api = axios.create({
