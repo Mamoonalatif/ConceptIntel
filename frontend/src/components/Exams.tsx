@@ -215,12 +215,25 @@ export const Exams: React.FC<ExamsProps> = ({ courseId, canAuthor }) => {
                         {busyId === e.id ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
                         Publish
                       </button>
-                    ) : (!canAuthor && e.status === 'Published') && (
-                      <button onClick={() => { setSitting(e); setView('sit'); }} className="btn-primary text-xs px-3 py-1.5">
-                        <Play className="w-3.5 h-3.5" />
-                        Start
-                      </button>
-                    )}
+                    ) : (!canAuthor && e.status === 'Published') && (() => {
+                      // Mirrors the server's window check so the button explains itself instead of failing on click.
+                      const now = Date.now();
+                      const notYet = !!e.opens_at && parseUtc(e.opens_at).getTime() > now;
+                      const closed = !!e.closes_at && parseUtc(e.closes_at).getTime() < now;
+                      return (
+                        <button
+                          onClick={() => { setSitting(e); setView('sit'); }}
+                          // Not disabled once closed: a student mid-sitting must still be able to resume it, and the
+                          // server refuses a brand-new attempt with "This exam has closed."
+                          disabled={notYet}
+                          title={closed ? 'Closed - only an attempt already in progress can be resumed' : notYet ? 'This exam has not opened yet' : undefined}
+                          className="btn-primary text-xs px-3 py-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          {notYet ? 'Not open yet' : 'Start'}
+                        </button>
+                      );
+                    })()}
 
                     {canAuthor && (
                       <div className="relative">

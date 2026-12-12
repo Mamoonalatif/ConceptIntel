@@ -83,6 +83,15 @@ def can_attempt(db: Session, exam: Exam, student_id: int) -> Tuple[bool, str]:
     """Whether this student may start another sitting, and why not if they may not."""
     if exam.status != "Published":
         return False, "This exam isn't open."
+    # The teacher-set window: shown to students on the exam card, so it has to be enforced here
+    # too (it used to be display-only). Stored as naive UTC; resuming a sitting never reaches this.
+    now = datetime.utcnow()
+    opens = exam.opens_at.replace(tzinfo=None) if exam.opens_at else None
+    closes = exam.closes_at.replace(tzinfo=None) if exam.closes_at else None
+    if opens and now < opens:
+        return False, "This exam hasn't opened yet."
+    if closes and now > closes:
+        return False, "This exam has closed."
     used = attempts_used(db, exam.id, student_id)
     if exam.max_attempts and used >= exam.max_attempts:
         return False, (

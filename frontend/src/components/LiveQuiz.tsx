@@ -372,6 +372,14 @@ const HostRoom: React.FC<{ courseId: number; code: string; onExit: () => void }>
         )}
       </div>
 
+      {state?.status === 'ended' && (
+        // Without this the host just watched the controls and question vanish with no explanation.
+        <div className="rounded-2xl p-4 border border-emerald-300 bg-emerald-50 dark:border-emerald-500/40 dark:bg-emerald-500/10 text-center">
+          <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400">Quiz ended</p>
+          <p className="text-xs text-text-secondary mt-0.5">Final leaderboard below. Use "Leave room" to go back.</p>
+        </div>
+      )}
+
       {state?.question && (
         <div className="glass-panel rounded-2xl p-6 border border-border shadow-card">
           <div className="flex items-start justify-between gap-3 mb-3">
