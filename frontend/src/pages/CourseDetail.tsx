@@ -78,7 +78,7 @@ interface Course {
   code: string;
   semester: string;
   enrollment_code: string;
-  max_students: number;
+  max_students: number | null;
   status: string;
   teacher_id: number;
   prerequisite_course_id: number | null;
@@ -563,7 +563,7 @@ const CourseDetail: React.FC = () => {
             <h2 className="text-2xl md:text-3xl font-extrabold text-white mt-2 drop-shadow-sm">{course.name}</h2>
             <div className="flex items-center gap-4 mt-2 text-sm text-white/85">
               <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" />{course.semester}</span>
-              <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />Max {course.max_students}</span>
+              <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />{course.max_students ? `Max ${course.max_students}` : 'No limit'}</span>
             </div>
 
             {/* Overlapping avatar */}

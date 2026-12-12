@@ -39,16 +39,36 @@ export const RevisionPlanCard: React.FC<RevisionPlanProps> = ({ courseId }) => {
     return () => { mounted = false; };
   }, [courseId]);
 
-  // Generate an easy game for the chosen concept, fetch its HTML and open the player overlay.
+  // Queue an easy game for the chosen concept on the server, wait for it to appear in the course's game list,
+  // then fetch its HTML and open the player overlay.
+  // Background generation (not the long synchronous call): writing a whole game can take minutes and retry,
+  // which used to outlast the browser's request timeout. The student also gets a notification when it is ready.
   const handleMakeGame = async (conceptNodeId: string) => {
     setGeneratingFor(conceptNodeId);
     setGameError('');
+    setNotice('');
     try {
+      const before = await gameService.list(courseId);
+      const knownIds = new Set(before.map((g) => g.id));
       // Easy, not the concept's own graph difficulty: a student who just said "I
       // don't understand this" needs the gentlest on-ramp, not a match to how hard
       // the topic is rated for someone who already gets it.
-      const game = await gameService.generate(courseId, { concept_node_id: conceptNodeId, difficulty: 'Easy' });
+      await gameService.generateAsync(courseId, { concept_node_id: conceptNodeId, difficulty: 'Easy' });
+      setNotice('Building your game in the background - it opens here when it is ready (you will also get a notification).');
+
+      // Poll every 6s for up to 6 minutes for a new game on this concept.
+      let game: ConceptGame | undefined;
+      for (let attempt = 0; attempt < 60 && !game; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 6000));
+        const latest = await gameService.list(courseId);
+        game = latest.find((g) => !knownIds.has(g.id) && g.concept_node_id === conceptNodeId);
+      }
+      if (!game) {
+        setGameError('The game is taking longer than usual. It will appear in Concept Games and you will get a notification when it is ready.');
+        return;
+      }
       const html = await gameService.fetchHtml(game.id);
+      setNotice('');
       setPlayingHtml(html);
       setPlaying(game);
     } catch (err) {

@@ -58,6 +58,10 @@ answer in it and say which excerpt you used; when a question comes with no such 
 the block doesn't actually cover it, answer from general knowledge and say plainly that this
 isn't something you found in their course material.
 
+Never write a "Course material excerpts" block, an excerpt, or a citation yourself, and never
+quote or attribute text to the user's course material unless it was actually attached to their
+message. Inventing course material is worse than saying you have none.
+
 Keep answers clear, concise, and encouraging.
 
 Formatting: the chat UI renders your reply as plain text, not markdown - it does not turn
@@ -65,6 +69,13 @@ Formatting: the chat UI renders your reply as plain text, not markdown - it does
 in plain prose: no markdown bold/italics/headers, no asterisk or dash bullet lists. For a short
 list, use numbered lines ("1. ...") or separate sentences instead. A sparing, relevant emoji is
 fine for warmth, but don't overuse them."""
+
+# Appended (to the copy sent to the model only) when no shared course material matched the question.
+NO_MATERIAL_NOTE = (
+    "\n\n[System note: no course material excerpts matched this question - the instructor may not have "
+    "shared the relevant files yet. Answer from general knowledge, say briefly that it is not from their "
+    "course material, and do not invent excerpts or citations.]"
+)
 
 # How many of the most recent messages (across both roles) to include as
 # conversation context when calling the model - keeps the prompt small and cheap.
@@ -143,7 +154,7 @@ def _grounded_content(db: Session, user: User, new_user_content: str, sources_ou
         # Scoped chat: only that course, and only if the user may see it.
         course_ids = [course_id] if course_id in course_ids else []
     if not course_ids:
-        return new_user_content
+        return new_user_content + NO_MATERIAL_NOTE
     try:
         retrieved = retrieve(
             db, course_ids=course_ids, query=_retrieval_query(history or [], new_user_content),
@@ -153,7 +164,9 @@ def _grounded_content(db: Session, user: User, new_user_content: str, sources_ou
         logger.warning("Assistant RAG retrieval failed, answering ungrounded: %s: %s", type(e).__name__, str(e))
         return new_user_content
     if not retrieved:
-        return new_user_content
+        # Say so explicitly: without this the model sometimes imitates the excerpt format and
+        # invents a passage plus a fake citation (seen in QA when a teacher had not shared the file).
+        return new_user_content + NO_MATERIAL_NOTE
     if sources_out is not None:
         seen = set()
         for r in retrieved:  # one citation per distinct source, best score first

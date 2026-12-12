@@ -129,9 +129,9 @@ export const gameService = {
     const res = await api.post(`/games/course/${courseId}/generate-async`, data);
     return res.data;
   },
-  // Lists games for a course.
+  // Lists games for a course. Not cached: callers poll this to see a queued game appear.
   list: async (courseId: number): Promise<ConceptGame[]> => {
-    const res = await api.get(`/games/course/${courseId}`);
+    const res = await api.get(`/games/course/${courseId}`, { cache: false } as any);
     return res.data;
   },
   // Records a play score.

@@ -227,7 +227,7 @@ export const ContentStudioPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex gap-2 animate-fade-up">
+            <div className="flex flex-wrap gap-2 animate-fade-up">
               {/* Generate and Library are deliberately absent from this strip: the
                   sidebar (AppShell) already carries dedicated "Content Studio" and
                   "Content Library" links that set the same ?tab= param, so repeating

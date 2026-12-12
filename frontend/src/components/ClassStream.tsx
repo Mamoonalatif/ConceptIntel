@@ -523,7 +523,15 @@ export const ClassStream: React.FC<ClassStreamProps> = ({ courseId, isTeacher, o
                           {item.duration_minutes !== null && (
                             <span className="text-[12px] font-bold text-text-muted">{item.duration_minutes} min</span>
                           )}
-                          {item.meeting_link && (
+                          {item.meeting_link && item.scheduled_at
+                            && parseUtc(item.scheduled_at).getTime() + (item.duration_minutes ?? 60) * 60000 < Date.now() && (
+                            // The meeting is over: a live "Join" button would just lead to an empty room.
+                            <span className="inline-flex items-center gap-1 text-[12px] font-bold text-text-muted bg-surface-hover px-2.5 py-1 rounded-lg">
+                              <Video className="w-3 h-3" /> Ended
+                            </span>
+                          )}
+                          {item.meeting_link && !(item.scheduled_at
+                            && parseUtc(item.scheduled_at).getTime() + (item.duration_minutes ?? 60) * 60000 < Date.now()) && (
                             <a
                               href={item.meeting_link}
                               target="_blank"

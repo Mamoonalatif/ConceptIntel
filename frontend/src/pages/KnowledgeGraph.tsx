@@ -1175,7 +1175,12 @@ const KnowledgeGraphInner: React.FC = () => {
                 {!genOpen ? (
                   <div className="flex gap-2">
                     <button
-                      onClick={() => { setGenOpen(true); setGenMsg(''); }}
+                      onClick={() => {
+                        // Start from the concept's own difficulty rather than always Medium.
+                        const own = popupNode.concept.difficulty.toLowerCase();
+                        setGenDiff(own === 'easy' ? 'Easy' : own === 'hard' ? 'Hard' : 'Medium');
+                        setGenOpen(true); setGenMsg('');
+                      }}
                       className="flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold text-primary bg-primary-muted hover:bg-primary hover:text-white rounded-lg transition-all"
                     >
                       <Sparkles className="w-3.5 h-3.5" />

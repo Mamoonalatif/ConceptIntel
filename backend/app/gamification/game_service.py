@@ -170,7 +170,8 @@ REQUIRED BEHAVIOUR
 - Responsive: usable from a 360px-wide phone up to a wide desktop. No fixed pixel
   layouts that overflow, no horizontal scrolling.
 - Show a visible, live score and a short instructions/help area the player can
-  read before starting.
+  read before starting. The score display must update IMMEDIATELY after every
+  answered question (a correct answer raises it right away), never only at the end of a level.
 - Visually polished and dark-friendly: a dark background with high-contrast
   foreground text by default, generous spacing, rounded corners, smooth CSS
   transitions. It should look like a designed product, not a debug page.
