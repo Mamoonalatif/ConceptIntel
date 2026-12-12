@@ -68,7 +68,7 @@ def db():
 def mock_ai(monkeypatch):
     calls = {"notes": 0, "guide": 0, "mcq": 0}
     monkeypatch.setattr("app.notifications.service._dispatch_email_async", lambda *a, **k: None)
-    monkeypatch.setattr(service, "retrieve_for_concept", lambda *a, **k: [{"chunk_id": 1}])
+    monkeypatch.setattr(service, "retrieve_or_raise", lambda *a, **k: [{"chunk_id": 1}])
     monkeypatch.setattr(service, "format_excerpts", lambda hits: "excerpt")
     monkeypatch.setattr(service, "get_course_outline_text", lambda *a, **k: "outline")
     monkeypatch.setattr(service, "_resolve_concept", lambda cat, topic, cache: {"id": f"t:{topic}", "description": ""})
@@ -225,3 +225,9 @@ def test_edit_rejects_bad_question_count_and_other_teacher_forbidden(db):
     assert _client(db, other.id).get("/api/automation/course/1/settings").status_code == 403
     assert _client(db, 1).patch(f"/api/automation/course/1/lecture-notes/{nid}",
                                 json={"content": dict(NOTES, questions=[])}).status_code == 422
+
+
+def test_automation_uses_the_shared_grounding_rule():
+    """The daily job catches the shared GroundingError and skips ungrounded topics (see run_daily_job)."""
+    from app.rag.retrieval import GroundingError
+    assert service.GroundingError is GroundingError

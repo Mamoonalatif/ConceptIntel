@@ -266,6 +266,14 @@ def review_content(
             detail="Use POST .../content/{content_id}/create-assignment to approve an assignment draft - "
                    "approving it here would mark it Approved without ever creating the real Assignment/Rubric.",
         )
+    if decision.approve and not (item.grounded_excerpts or 0):
+        # Students only ever see material that was based on the course's own content. Older items
+        # written before grounding was mandatory can be rejected or regenerated, but not approved.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="This item was generated without any course material behind it, so it can't be approved. "
+                   "Upload and process lecture files for this course, then regenerate it.",
+        )
     item.status = "Approved" if decision.approve else "Rejected"
     item.reviewed_by_id = current_teacher.id
     item.review_notes = decision.notes

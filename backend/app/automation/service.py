@@ -26,7 +26,7 @@ from app.database.models import (
 )
 from app.notifications.service import create_notification, notify_course_students
 from app.notifications.types import NotificationType
-from app.rag.retrieval import format_excerpts, retrieve_for_concept
+from app.rag.retrieval import format_excerpts, retrieve_or_raise, GroundingError
 from app.schedule import service as schedule_service
 
 logger = logging.getLogger("conceptintel.automation")
@@ -197,12 +197,15 @@ def run_course(db: Session, course: Course, today: Optional[date] = None, notify
             if not todo:
                 continue
             concept = _resolve_concept(course.catalog_id, topic, graph_cache)
-            excerpts, hit_count = "", 0
             try:
-                hits = retrieve_for_concept(db, course.id, topic, concept["description"])
+                hits = retrieve_or_raise(db, course.id, topic, concept["description"])
                 excerpts, hit_count = format_excerpts(hits), len(hits)
-            except Exception as e:  # noqa: BLE001
-                logger.warning("Retrieval failed for '%s'; generating ungrounded: %s", topic, e)
+            except GroundingError as e:
+                # Grounded or nothing: the automation never writes a week's content from general knowledge.
+                logger.info("Skipping '%s' in course %s - no course material to ground it (%s).", topic, course.id, e.message)
+                summary["skipped"] += len(todo)
+                summary.setdefault("ungrounded_topics", []).append(topic)
+                continue
 
             for kind in todo:
                 try:

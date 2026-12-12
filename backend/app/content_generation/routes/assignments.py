@@ -38,6 +38,12 @@ def download_assignment_docx(
     item = _get_owned_content(db, course_id, content_id, current_teacher.id)
     if item.content_type != "assignment":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This content item is not an assignment draft.")
+    if not (item.grounded_excerpts or 0):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="This draft was generated without any course material behind it, so it can't become an assignment. "
+                   "Upload and process lecture files for this course, then regenerate it.",
+        )
     draft = json.loads(item.payload_json)
     docx_bytes = build_assignment_docx(draft, course.name, course.code, course.semester, current_teacher.full_name)
     safe_name = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in (draft.get("title") or "Assignment")).strip() or "Assignment"

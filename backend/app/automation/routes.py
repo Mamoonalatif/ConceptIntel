@@ -124,6 +124,12 @@ def review_note(
     """Approve (publishes to students and notifies them) or reject (hides) a set of notes."""
     course = _owned_course(db, course_id, teacher)
     note = _note_or_404(db, course_id, note_id)
+    if body.approve and not (note.grounded_excerpts or 0):
+        raise HTTPException(
+            status_code=422,
+            detail="These notes were generated without any course material behind them, so they can't be approved. "
+                   "Upload and process lecture files for this course, then regenerate them.",
+        )
     was_approved = note.status == "Approved"
     note.status = "Approved" if body.approve else "Rejected"
     note.reviewed_by_id = teacher.id

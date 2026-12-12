@@ -142,6 +142,41 @@ def retrieve(
     return results
 
 
+class GroundingError(Exception):
+    """Generated content has nothing from the course to be based on. Carries the HTTP status a route should
+    answer with (422: no material, 503: the search itself failed) and a message safe to show the teacher."""
+
+    def __init__(self, message: str, status_code: int = 422):
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+
+
+NO_MATERIAL_MESSAGE = (
+    "No course material was found for '{name}'. Generated content has to be based on the course's own "
+    "material - upload and process lecture files for this course first (Files & search), or supply a "
+    "document to generate from."
+)
+RETRIEVAL_UNAVAILABLE_MESSAGE = "The course material could not be searched just now. Please try again in a moment."
+USE_MATERIAL_REQUIRED_MESSAGE = (
+    "Generated content has to be grounded: turn on 'use course material' or supply a document to generate from."
+)
+
+
+def retrieve_or_raise(db: Session, course_id: int, concept_name: str, concept_description: str = "",
+                      top_k: Optional[int] = None) -> list[dict]:
+    """retrieve_for_concept, but never silently empty: the single rule behind "all generated content is
+    grounded". No relevant material -> GroundingError(422); the search failing -> GroundingError(503).
+    Previously every generator swallowed both cases and wrote from the model's general knowledge."""
+    try:
+        hits = retrieve_for_concept(db, course_id, concept_name, concept_description, top_k=top_k)
+    except Exception as e:  # noqa: BLE001
+        raise GroundingError(RETRIEVAL_UNAVAILABLE_MESSAGE, 503) from e
+    if not hits:
+        raise GroundingError(NO_MATERIAL_MESSAGE.format(name=concept_name or "this concept"), 422)
+    return hits
+
+
 def retrieve_for_concept(
     db: Session,
     course_id: int,

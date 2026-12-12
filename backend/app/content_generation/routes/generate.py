@@ -16,9 +16,11 @@ from app.database.models import ContentGenerationJob, GeneratedContent, CLO, Use
 from app.content_generation.schemas import GenerateContentRequest, GeneratedContentOut, GenerationJobOut
 from app.content_generation import service as generation_service
 from app.content_generation.jobs import run_generation_job
-from app.content_generation.routes.common import _to_out, _resolve_target_concept
+from app.content_generation.routes.common import _to_out, _resolve_target_concept, ensure_groundable
 from app.auth.routes import get_current_teacher
-from app.rag.retrieval import retrieve_for_concept, format_excerpts
+from app.rag.retrieval import (
+    retrieve_for_concept, retrieve_or_raise, format_excerpts, GroundingError, USE_MATERIAL_REQUIRED_MESSAGE,
+)
 from app.content_processing.pipeline_service import get_course_outline_text
 
 router = APIRouter()
@@ -39,10 +41,11 @@ def generate_content(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not the instructor of this course.")
     if not course.catalog_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This course has no catalog entry / concept graph yet.")
+    target = _resolve_target_concept(course.catalog_id, payload)
+    ensure_groundable(db, course_id, payload, target)  # refuse BEFORE spending quota
     quota.check_and_increment(db, current_teacher.id)
     db.commit()  # counted the instant it clears the cap, regardless of what happens below
 
-    target = _resolve_target_concept(course.catalog_id, payload)
     node_id = target["node_id"]
     concept_name = target["name"]
     description = target["description"]
@@ -58,22 +61,28 @@ def generate_content(
     source_text = (payload.source_text or "").strip()
     excerpts = ""
     excerpt_count = 0
-    if not source_text and payload.use_course_material:
+    if not source_text:
+        # Always grounded: with no supplied document there MUST be course material to draw on.
+        if not payload.use_course_material:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=USE_MATERIAL_REQUIRED_MESSAGE)
         try:
-            hits = retrieve_for_concept(db, course_id, concept_name, description)
-            # Combined material teaches the prerequisite too, so it needs that
-            # concept's excerpts as well - otherwise the foundation half is written
-            # from the model's general knowledge while the rest is grounded.
-            if target["combine"] and parent_name:
+            hits = retrieve_or_raise(db, course_id, concept_name, description)
+        except GroundingError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.message)
+        # Combined material teaches the prerequisite too, so it needs that
+        # concept's excerpts as well - otherwise the foundation half is written
+        # from the model's general knowledge while the rest is grounded. (Extra, so best-effort.)
+        if target["combine"] and parent_name:
+            try:
                 seen = {h.get("chunk_id") for h in hits}
                 for h in retrieve_for_concept(db, course_id, parent_name, target["parent_description"]):
                     if h.get("chunk_id") not in seen:
                         hits.append(h)
                         seen.add(h.get("chunk_id"))
-            excerpts = format_excerpts(hits)
-            excerpt_count = len(hits)
-        except Exception as e:
-            print(f"Warning: retrieval failed for concept '{concept_name}', generating ungrounded: {str(e)}")
+            except Exception as e:
+                print(f"Warning: prerequisite retrieval failed for '{parent_name}': {str(e)}")
+        excerpts = format_excerpts(hits)
+        excerpt_count = len(hits)
 
     # A combined set covers two concepts, so its title has to say so - otherwise a
     # teacher's library shows two identically-named sets that behave differently.
@@ -185,11 +194,11 @@ def generate_content_async(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not the instructor of this course.")
     if not course.catalog_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This course has no catalog entry / concept graph yet.")
-    quota.check_and_increment(db, current_teacher.id)
-    db.commit()
-
     # Raises 400/404 on an impossible request before anything is queued.
     target = _resolve_target_concept(course.catalog_id, payload)
+    ensure_groundable(db, course_id, payload, target)  # refuse now, before spending quota or queueing
+    quota.check_and_increment(db, current_teacher.id)
+    db.commit()
 
     job = ContentGenerationJob(
         course_id=course_id,

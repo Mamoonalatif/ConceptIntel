@@ -104,3 +104,18 @@ def _resolve_target_concept(catalog_id: int, payload: GenerateContentRequest) ->
         "parent_description": (parent.get("description") or "") if parent else "",
         "combine": payload.target == "combined",
     }
+
+
+def ensure_groundable(db, course_id: int, payload, target: dict) -> None:
+    """Refuses a generation request that has nothing from the course to be based on, BEFORE the teacher's
+    daily quota is spent - a refusal never reaches the model, so it must not cost a generation.
+    A supplied document is its own grounding; otherwise the course material must have something relevant."""
+    from app.rag.retrieval import retrieve_or_raise, GroundingError, USE_MATERIAL_REQUIRED_MESSAGE
+    if (payload.source_text or "").strip():
+        return
+    if not payload.use_course_material:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=USE_MATERIAL_REQUIRED_MESSAGE)
+    try:
+        retrieve_or_raise(db, course_id, target["name"], target["description"])
+    except GroundingError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)

@@ -64,7 +64,7 @@ from app.gamification import game_service
 from app.auth.routes import get_current_user
 from app.courses.access import assert_course_access
 from app.knowledge_graph.services import neo4j_service
-from app.rag.retrieval import retrieve_for_concept, format_excerpts
+from app.rag.retrieval import retrieve_or_raise, format_excerpts, GroundingError
 from app.mastery import service as mastery_service
 from app.gamification import service as gamification_service
 
@@ -181,9 +181,6 @@ def generate_game(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This course has no catalog entry / concept graph yet.",
         )
-    quota.check_and_increment(db, current_user.id)
-    db.commit()
-
     node = _lookup_concept_node(course.catalog_id, payload.concept_node_id)
     concept_name = node.get("name") or "this concept"
     description = node.get("description") or ""
@@ -195,15 +192,14 @@ def generate_game(
     # taught. Best-effort exactly as in content_generation.routes.generate_content: a
     # course with nothing uploaded yet, or a briefly unavailable embedding backend,
     # should still yield a game from the concept description rather than a 5xx.
-    excerpts = ""
+    # Always grounded: a game with no course material behind it would teach from general knowledge.
     try:
-        hits = retrieve_for_concept(db, course_id, concept_name, description)
-        excerpts = format_excerpts(hits)
-    except Exception as e:
-        logger.warning(
-            "Retrieval failed for concept '%s' in course %d, generating ungrounded game: %s",
-            concept_name, course_id, str(e),
-        )
+        excerpts = format_excerpts(retrieve_or_raise(db, course_id, concept_name, description))
+    except GroundingError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    # Charged only now: a refusal above never reached the model, so it must not cost a generation.
+    quota.check_and_increment(db, current_user.id)
+    db.commit()
 
     try:
         result = game_service.generate_concept_game(
@@ -239,11 +235,14 @@ def _run_game_job(course_id: int, catalog_id: int, user_id: int, node_id: str, c
     from app.notifications.types import NotificationType
     db = SessionLocal()
     try:
-        excerpts = ""
         try:
-            excerpts = format_excerpts(retrieve_for_concept(db, course_id, concept_name, description))
-        except Exception as e:  # noqa: BLE001
-            logger.warning("Retrieval failed for '%s'; generating ungrounded game: %s", concept_name, e)
+            excerpts = format_excerpts(retrieve_or_raise(db, course_id, concept_name, description))
+        except GroundingError as e:
+            create_notification(db, user_id, NotificationType.CONTENT_GENERATION_READY,
+                                title="Game could not be generated",
+                                message=f'The game for "{concept_name}" was not made: {e.message}',
+                                link="/content-studio", priority="warning")
+            return
         try:
             result = game_service.generate_concept_game(concept_name, description, difficulty=difficulty, rag_context=excerpts)
         except Exception as e:  # noqa: BLE001
@@ -286,10 +285,14 @@ def generate_game_async(
     assert_course_access(db, course, current_user)
     if not course.catalog_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This course has no catalog entry / concept graph yet.")
-    quota.check_and_increment(db, current_user.id)
-    db.commit()
     node = _lookup_concept_node(course.catalog_id, payload.concept_node_id)
     concept_name = node.get("name") or "this concept"
+    try:  # refuse now, with a reason, rather than minutes later as a notification - and before spending quota
+        retrieve_or_raise(db, course_id, concept_name, node.get("description") or "")
+    except GroundingError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    quota.check_and_increment(db, current_user.id)
+    db.commit()
     difficulty = game_service.normalize_difficulty(payload.difficulty or node.get("difficulty"))
     background_tasks.add_task(_run_game_job, course_id, course.catalog_id, current_user.id, payload.concept_node_id,
                               concept_name, node.get("description") or "", difficulty)

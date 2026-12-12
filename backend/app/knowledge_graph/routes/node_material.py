@@ -13,7 +13,7 @@ from app.auth.routes import get_current_teacher
 from app.knowledge_graph import revision_service
 from app.content_processing.pipeline_service import get_course_outline_text
 from app.content_generation.service import generate_concept_material, edit_concept_material
-from app.rag.retrieval import retrieve_for_concept, format_excerpts
+from app.rag.retrieval import retrieve_or_raise, format_excerpts, GroundingError
 from app.knowledge_graph.routes._common import _get_owned_course, _resolve_catalog_id, _find_node_or_404
 
 router = APIRouter()
@@ -37,14 +37,14 @@ def generate_node_material(
 
     target_node = _find_node_or_404(catalog_id, node_id)
 
-    rag_context = ""
+    # Teaching material is always written from the course's own uploaded content, never from general knowledge.
     try:
-        hits = retrieve_for_concept(
+        hits = retrieve_or_raise(
             db, course_id, target_node.get("name", ""), target_node.get("description", ""), top_k=14,
         )
-        rag_context = format_excerpts(hits, max_chars=10000)
-    except Exception as e:
-        print(f"Warning: material retrieval failed for node {node_id}: {str(e)}")
+    except GroundingError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    rag_context = format_excerpts(hits, max_chars=10000)
 
     course_outline = ""
     try:

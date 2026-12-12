@@ -30,7 +30,7 @@ from app.database.models import ContentGenerationJob, Course, GeneratedContent, 
 from app.knowledge_graph.services import neo4j_service
 from app.notifications.service import create_notification
 from app.notifications.types import NotificationType
-from app.rag.retrieval import format_excerpts, retrieve_for_concept
+from app.rag.retrieval import format_excerpts, retrieve_for_concept, retrieve_or_raise, GroundingError, USE_MATERIAL_REQUIRED_MESSAGE
 
 logger = logging.getLogger("conceptintel.content_generation.jobs")
 
@@ -123,20 +123,28 @@ def run_generation_job(job_id: int) -> None:
         excerpt_count = 0
         if source_text:
             _set_stage(db, job, "Reading the document you supplied")
-        elif req.get("use_course_material", True):
+        else:
+            # Always grounded: no supplied document means there must be course material to draw on.
+            if not req.get("use_course_material", True):
+                _fail(db, job, USE_MATERIAL_REQUIRED_MESSAGE)
+                return
             _set_stage(db, job, "Finding relevant course material")
             try:
-                hits = retrieve_for_concept(db, job.course_id, concept_name, description)
-                if combine and parent_name:
+                hits = retrieve_or_raise(db, job.course_id, concept_name, description)
+            except GroundingError as e:
+                _fail(db, job, e.message)
+                return
+            if combine and parent_name:
+                try:
                     seen = {h.get("chunk_id") for h in hits}
                     for h in retrieve_for_concept(db, job.course_id, parent_name, parent_description):
                         if h.get("chunk_id") not in seen:
                             hits.append(h)
                             seen.add(h.get("chunk_id"))
-                excerpts = format_excerpts(hits)
-                excerpt_count = len(hits)
-            except Exception as e:  # noqa: BLE001
-                logger.warning("Retrieval failed for '%s'; generating ungrounded: %s", concept_name, e)
+                except Exception as e:  # noqa: BLE001 - the prerequisite's excerpts are extra
+                    logger.warning("Prerequisite retrieval failed for '%s': %s", parent_name, e)
+            excerpts = format_excerpts(hits)
+            excerpt_count = len(hits)
 
         course_outline = ""
         try:

@@ -24,7 +24,7 @@ from app.question_bank.schemas import (
     QuestionIn, QuestionOut, QuestionTypeInfo, QuestionUpdate,
 )
 from app.curriculum.scope import build_concept_scope
-from app.rag.retrieval import format_excerpts, retrieve_for_concept
+from app.rag.retrieval import format_excerpts, retrieve_for_concept, retrieve_or_raise, GroundingError
 
 router = APIRouter(prefix="/courses", tags=["Question Bank"])
 logger = logging.getLogger("conceptintel.question_bank")
@@ -298,9 +298,6 @@ def generate_questions(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This course has no catalog entry / concept graph yet.",
         )
-    quota.check_and_increment(db, current_teacher.id)
-    db.commit()
-
     graph = neo4j_service.get_catalog_graph(course.catalog_id)
     node = next((n for n in graph.get("nodes", []) if n.get("id") == payload.concept_node_id), None)
     if not node:
@@ -333,13 +330,14 @@ def generate_questions(
         description = chapter_scope.description or description
 
     excerpts = ""
+    retrieval_error = None
     if chapter_scope is not None:
         excerpts = chapter_scope.grounding
     else:
         try:
-            excerpts = format_excerpts(retrieve_for_concept(db, course_id, concept_name, description))
-        except Exception as e:
-            logger.warning("Retrieval failed for '%s', generating ungrounded: %s", concept_name, e)
+            excerpts = format_excerpts(retrieve_or_raise(db, course_id, concept_name, description))
+        except GroundingError as e:
+            retrieval_error = e  # chapter material below may still ground it
         try:
             all_ch = build_concept_scope(
                 neo4j_service.get_concept_material_by_chapter(course.catalog_id, payload.concept_node_id, None), None)
@@ -347,6 +345,17 @@ def generate_questions(
                 excerpts = f"{all_ch.grounding}\n\n{excerpts}".strip()
         except Exception as e:
             logger.warning("Chapter contexts unavailable for '%s': %s", concept_name, e)
+    if not excerpts.strip():
+        # Neither uploaded material nor the concept's chapter material grounds these questions: refuse.
+        err = retrieval_error
+        raise HTTPException(
+            status_code=err.status_code if err else status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=err.message if err else f"No course material was found for '{concept_name}'. Upload and process lecture files first.",
+        )
+
+    # Charged only now that every refusal check has passed - a refusal never reaches the model.
+    quota.check_and_increment(db, current_teacher.id)
+    db.commit()
 
     try:
         generated = qb_generation.generate_questions(
