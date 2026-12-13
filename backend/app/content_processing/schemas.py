@@ -71,6 +71,17 @@ class ChapterContextItem(BaseModel):
     linked_existing: bool = False  # concept already existed (graph or earlier chapter)
 
 
+# Allowed typed relations between concepts (besides PREREQUISITE, which has its own field on a concept).
+# PART_OF / EXAMPLE_OF are directed (source -> target); CONTRASTS_WITH / RELATED_TO are symmetric.
+RELATION_TYPES = ("PART_OF", "EXAMPLE_OF", "CONTRASTS_WITH", "RELATED_TO")
+
+
+class ConceptRelationItem(BaseModel):
+    source: str
+    target: str
+    type: str
+
+
 # The proposed set of concept changes plus summary counts.
 class GraphDiff(BaseModel):
     concepts: List[ConceptDiffItem] = []
@@ -81,6 +92,7 @@ class GraphDiff(BaseModel):
     chapters: List[OutlineChapterItem] = []
     topic_links: List[TopicConceptLink] = []
     chapter_contexts: List[ChapterContextItem] = []
+    relations: List[ConceptRelationItem] = []
 
 
 # API view of a proposed graph revision and its teacher/coordinator review state.

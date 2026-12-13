@@ -24,6 +24,7 @@ import ReactFlow, {
 // not here, to avoid a second copy racing the import order that fix depends on.
 
 import { useAuth } from '../context/AuthContext';
+import type { ConceptRelation, ConceptRelationType } from '../services/graph';
 import { graphService, courseService, contentGenerationService, outcomesService, clearApiCache } from '../services/api';
 import { FoxSpinner } from '../components/FoxSpinner';
 import type { CLO, PLO } from '../services/api';
@@ -52,6 +53,14 @@ interface Concept {
 
 // ── Node Difficulty → Light Theme Badge Classes ──
 // Maps a difficulty label to the Tailwind classes used for node fill, border and badges.
+// Look of each typed relation in the detailed view (dashed so they read as secondary to prerequisites).
+const RELATION_STYLES: Record<ConceptRelationType, { label: string; color: string }> = {
+  PART_OF: { label: 'part of', color: '#0d9488' },
+  EXAMPLE_OF: { label: 'example of', color: '#d97706' },
+  CONTRASTS_WITH: { label: 'contrasts with', color: '#e11d48' },
+  RELATED_TO: { label: 'related', color: '#7c3aed' },
+};
+
 const getDifficultyStyles = (difficulty: string) => {
   switch (difficulty.toLowerCase()) {
     case 'easy':   return { border: 'border-emerald-400', badge: 'badge-easy',   glow: 'shadow-emerald-100', fill: 'bg-emerald-300 border-emerald-500 text-emerald-950' };
@@ -147,6 +156,12 @@ const KnowledgeGraphInner: React.FC = () => {
   // Search
   const [searchQuery, setSearchQuery] = useState('');
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+
+  // Detailed view: overlays the typed relations (part of / example of / contrasts with / related to) on the
+  // prerequisite graph. Loaded on first use; the prerequisite layout is unchanged.
+  const [showRelations, setShowRelations] = useState(false);
+  const [relations, setRelations] = useState<ConceptRelation[]>([]);
+  const [relationsError, setRelationsError] = useState('');
 
   // Analytics panel
   const [showAnalytics, setShowAnalytics] = useState(false);
@@ -782,8 +797,44 @@ const KnowledgeGraphInner: React.FC = () => {
     },
   })), [nodes, highlightedId, neighbourIds]);
 
+  useEffect(() => {
+    if (!showRelations || !idNum) return;
+    let cancelled = false;
+    setRelationsError('');
+    graphService.getRelations(idNum)
+      .then((r) => { if (!cancelled) setRelations(r); })
+      .catch(() => { if (!cancelled) { setRelations([]); setRelationsError('Could not load relations.'); } });
+    return () => { cancelled = true; };
+  }, [showRelations, idNum]);
+
+  const relationEdges = useMemo<Edge[]>(() => {
+    if (!showRelations) return [];
+    const ids = new Set(nodes.map((n) => n.id));
+    return relations
+      .filter((r) => ids.has(r.source) && ids.has(r.target))
+      .map((r) => {
+        const style = RELATION_STYLES[r.type];
+        return {
+          id: `rel:${r.type}:${r.source}->${r.target}`,
+          source: r.source,
+          target: r.target,
+          type: 'default',
+          label: style.label,
+          labelStyle: { fontSize: 10, fill: style.color, fontWeight: 600 },
+          labelBgStyle: { fill: '#ffffff', fillOpacity: 0.85 },
+          style: { stroke: style.color, strokeWidth: 1.5, strokeDasharray: '6 4' },
+          ...(r.type === 'PART_OF' || r.type === 'EXAMPLE_OF'
+            ? { markerEnd: { type: MarkerType.ArrowClosed, color: style.color, width: 14, height: 14 } } : {}),
+        } as Edge;
+      });
+  }, [showRelations, relations, nodes]);
+
   // Edges as actually rendered: emphasises edges touching the focused node, fades the rest.
-  const displayEdges = useMemo(() => edges.map(e => {
+  const displayEdges = useMemo(() => [...edges, ...relationEdges].map(e => {
+    if (e.id.startsWith('rel:')) {
+      const related = !focusId || e.source === focusId || e.target === focusId;
+      return { ...e, style: { ...e.style, strokeOpacity: related ? 0.95 : 0.15 } };
+    }
     const related = !focusId || e.source === focusId || e.target === focusId;
     return {
       ...e,
@@ -794,7 +845,7 @@ const KnowledgeGraphInner: React.FC = () => {
         stroke: related && focusId ? '#6366f1' : '#94a3b8',
       },
     };
-  }), [edges, focusId]);
+  }), [edges, relationEdges, focusId]);
 
   // ── Graph Analytics ──
   // Counts and percentages of concepts per difficulty, plus link count, for the analytics bar.
@@ -878,6 +929,18 @@ const KnowledgeGraphInner: React.FC = () => {
                 Outcomes
               </button>
             </div>
+          )}
+          {/* Detailed view: show typed relations on top of the prerequisite graph. */}
+          {isTeacher && graphView === 'concepts' && (
+            <button
+              onClick={() => setShowRelations((v) => !v)}
+              title="Overlay part-of, example-of, contrasts-with and related-to links on the prerequisite graph"
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all ${
+                showRelations ? 'bg-primary-muted border-primary/30 text-primary' : 'border-border text-text-secondary hover:text-primary hover:bg-primary-muted'
+              }`}
+            >
+              Detailed relations{showRelations ? (relationsError ? ' (error)' : ` (${relations.length})`) : ''}
+            </button>
           )}
           {/* Analytics Toggle */}
           <button

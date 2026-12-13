@@ -21,6 +21,15 @@ export interface GraphDiff {
   // Chapter-aware runs only: the outline's topics (plus any topic the book has that the outline lacks).
   chapters?: DiffChapter[];
   topic_links?: DiffTopicLink[];
+  relations?: Array<{ source: string; target: string; type: string }>;
+}
+
+export type ConceptRelationType = 'PART_OF' | 'EXAMPLE_OF' | 'CONTRASTS_WITH' | 'RELATED_TO';
+
+export interface ConceptRelation {
+  source: string;
+  target: string;
+  type: ConceptRelationType;
 }
 
 export interface DiffChapter {
@@ -150,6 +159,11 @@ export const graphService = {
   getGraph: async (courseId: number) => {
     const res = await api.get(`/graph/course/${courseId}`);
     return res.data;
+  },
+  // Typed relations between concepts (PART_OF / EXAMPLE_OF / CONTRASTS_WITH / RELATED_TO), concept ids.
+  getRelations: async (courseId: number): Promise<ConceptRelation[]> => {
+    const res = await api.get(`/graph/relations/${courseId}`);
+    return res.data.relations;
   },
   // buildGraph() removed along with the backend POST /graph/build/{id} route: it
   // wrote extracted concepts straight into the shared catalog graph with no

@@ -190,6 +190,11 @@ def merge_diff_into_graph(catalog_id: int, diff: GraphDiff) -> None:
     ]
     neo4j_service.create_prerequisite_relationships_bulk(catalog_id, relationship_rows)
 
+    # Typed relations (PART_OF / EXAMPLE_OF / CONTRASTS_WITH / RELATED_TO) - need both concept nodes to exist.
+    if diff.relations:
+        neo4j_service.create_concept_relations_bulk(
+            catalog_id, [{"source": r.source, "target": r.target, "type": r.type} for r in diff.relations])
+
     # Chapter -> Topic -> Concept layer (chapter-aware runs only). Order matters: the
     # Chapter/Topic nodes and the Concept nodes above must exist before the links and
     # contexts that MATCH them.

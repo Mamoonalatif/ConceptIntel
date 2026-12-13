@@ -40,6 +40,44 @@ class PrerequisiteEdgeMixin:
         ]
         self.query(query, {"catalog_id": catalog_id, "rows": rows}, raise_on_error=True)
 
+    def create_concept_relations_bulk(self, catalog_id: int, relations: List[Dict[str, str]]):
+        """Write typed concept-to-concept relations (PART_OF, EXAMPLE_OF, CONTRASTS_WITH, RELATED_TO).
+        `relations` items: {source, target, type} by concept name. One statement per type, since a Cypher
+        relationship type cannot be a parameter; the type names come from a fixed allow-list, never from input."""
+        allowed = ("PART_OF", "EXAMPLE_OF", "CONTRASTS_WITH", "RELATED_TO")
+        for rtype in allowed:
+            rows = [{"source": r["source"].strip(), "target": r["target"].strip()}
+                    for r in relations if r.get("type") == rtype]
+            if not rows:
+                continue
+            self.query(
+                f"""
+                UNWIND $rows AS row
+                MATCH (a:Concept {{catalog_id: $catalog_id, name: row.source}})
+                MATCH (b:Concept {{catalog_id: $catalog_id, name: row.target}})
+                MERGE (a)-[:{rtype}]->(b)
+                """,
+                {"catalog_id": catalog_id, "rows": rows},
+                raise_on_error=True,
+            )
+
+    def get_concept_relations(self, catalog_id: int, strict: bool = False) -> List[Dict[str, str]]:
+        """Typed relations between a catalog's concepts as {source, target, type} (concept ids)."""
+        self._ensure_connected()
+        if not self.driver:
+            if strict:
+                raise ConnectionError("Neo4j database connection is not available.")
+            return []
+        rows = self.query(
+            """
+            MATCH (a:Concept {catalog_id: $catalog_id})-[r:PART_OF|EXAMPLE_OF|CONTRASTS_WITH|RELATED_TO]->(b:Concept {catalog_id: $catalog_id})
+            RETURN a.id AS source, b.id AS target, type(r) AS type
+            """,
+            {"catalog_id": catalog_id},
+            raise_on_error=strict,
+        )
+        return [{"source": r["source"], "target": r["target"], "type": r["type"]} for r in rows]
+
     def delete_relationship(self, catalog_id: int, source_id: str, target_id: str):
         """Delete a specific relationship between two nodes."""
         query = """

@@ -26,8 +26,9 @@ from app.config import settings
 from app.content_processing.generation_service import (
     _dedup_key, _is_never_a_concept, _sanitize_extraction, normalize_concept_name,
 )
+from app.content_processing.schemas import RELATION_TYPES
 from app.content_processing.schemas import (
-    ChapterContextItem, ConceptDiffItem, GraphDiff, OutlineChapterItem, OutlineTopicItem, TopicConceptLink,
+    ChapterContextItem, ConceptDiffItem, ConceptRelationItem, GraphDiff, OutlineChapterItem, OutlineTopicItem, TopicConceptLink,
 )
 from app.curriculum import linking
 from app.curriculum.llm import call_json
@@ -62,6 +63,12 @@ For every distinct concept this text actually TEACHES, return:
   - prerequisites: names of concepts a student must already understand (STRICT
     dependency, not mere order or relatedness; empty is common and fine). May name
     concepts from this response or from the existing list below, spelled exactly.
+  - relations: other kinds of link to concepts in this response or the existing list
+    (spelled exactly), each {{"type": ..., "target": ...}}. Types: PART_OF (this concept is
+    a component of the target), EXAMPLE_OF (this concept is a specific instance of the
+    target), CONTRASTS_WITH (a commonly confused or opposite alternative to the target),
+    RELATED_TO (strongly connected but none of the above). Only links the text supports;
+    empty is common and fine. Never repeat a prerequisite as a relation.
 
 Do NOT return: administrative/bibliographic text (credit hours, authors, editions),
 assessment vocabulary, bare discipline names, "Introduction/Overview/Summary", exercise
@@ -71,7 +78,8 @@ roughly one textbook section: assessable by a few questions.
 {existing_block}
 Respond ONLY with JSON ("suggested_topic" only when topic is "NOT IN OUTLINE"):
 {{"concepts": [{{"topic": "...", "suggested_topic": "", "name": "...", "description": "...", "chapter_notes": "...",
-"difficulty": "Medium", "importance_score": 7, "learning_outcomes": "...", "prerequisites": []}}]}}"""
+"difficulty": "Medium", "importance_score": 7, "learning_outcomes": "...", "prerequisites": [],
+"relations": [{{"type": "PART_OF", "target": "..."}}]}}]}}"""
 
 JUDGE_PROMPT = """Two items from the same university course. Are they the SAME concept - the same idea a
 student would learn once and be tested on once - even if worded differently?
@@ -147,6 +155,7 @@ def _merge_chunk_results(chunk_results: List[Dict[str, Any]], topics: List[str])
             for p in c.get("prerequisites", []):
                 if p not in m["prerequisites"]:
                     m["prerequisites"].append(p)
+            m["relations"] = list(m.get("relations") or []) + list(c.get("relations") or [])
     out = list(merged.values())
     # A concept with no topic at all falls back to an OUTLINE topic (never to an extra one).
     fallback = next((c["topic"] for c in out if c.get("topic") and not c.get("extra_topic")), None) \
@@ -220,6 +229,52 @@ def _default_delta(items: List[Dict[str, str]]) -> Dict[int, str]:
 
 def _known_text(description: str, contexts: List[str]) -> str:
     return " ".join(p for p in [description.strip(), *[c.strip() for c in contexts]] if p)
+
+
+_SYMMETRIC_RELATIONS = {"CONTRASTS_WITH", "RELATED_TO"}
+MAX_RELATIONS_PER_CONCEPT = 4
+
+
+def _resolve_relations(
+    chapter_candidates: Dict[int, List[Dict[str, Any]]],
+    name_mapping: Dict[str, str],
+    known_names: Dict[str, str],
+    new_items: Dict[str, Any],
+) -> List[ConceptRelationItem]:
+    """Typed concept-to-concept links the model proposed, resolved to canonical concept names.
+
+    A relation is kept only when its type is allowed, both ends resolve to a real concept, it is not a
+    self-link, and it does not just repeat a prerequisite. Symmetric types are stored once (ordered by
+    name) so A<->B and B<->A are one edge; each concept keeps at most MAX_RELATIONS_PER_CONCEPT so a chatty
+    model cannot turn the graph into a hairball."""
+    prereq_pairs = {(p, name) for name, item in new_items.items() for p in item.prerequisites}
+    seen: set = set()
+    per_source: Dict[str, int] = {}
+    out: List[ConceptRelationItem] = []
+    for number in sorted(chapter_candidates):
+        for cand in chapter_candidates[number]:
+            src = name_mapping.get(normalize_concept_name(cand.get("name", ""))) or name_mapping.get(cand.get("name", ""))
+            if not src:
+                continue
+            for rel in cand.get("relations") or []:
+                if not isinstance(rel, dict):
+                    continue
+                rtype = str(rel.get("type") or "").strip().upper().replace(" ", "_")
+                raw_target = rel.get("target")
+                if rtype not in RELATION_TYPES or not isinstance(raw_target, str):
+                    continue
+                tgt = name_mapping.get(raw_target) or known_names.get(_dedup_key(raw_target))
+                if not tgt or tgt == src or per_source.get(src, 0) >= MAX_RELATIONS_PER_CONCEPT:
+                    continue
+                if (src, tgt) in prereq_pairs or (tgt, src) in prereq_pairs:
+                    continue
+                a, b = (sorted([src, tgt], key=str.lower) if rtype in _SYMMETRIC_RELATIONS else (src, tgt))
+                if (a, b, rtype) in seen:
+                    continue
+                seen.add((a, b, rtype))
+                per_source[src] = per_source.get(src, 0) + 1
+                out.append(ConceptRelationItem(source=a, target=b, type=rtype))
+    return out
 
 
 def build_hierarchy_diff(
@@ -342,6 +397,8 @@ def build_hierarchy_diff(
                 new_items[canonical].prerequisites.append(pc)
                 relationship_count += 1
 
+    relations = _resolve_relations(chapter_candidates, name_mapping, known_names, new_items)
+
     return GraphDiff(
         concepts=list(new_items.values()),
         new_concept_count=len(new_items),
@@ -357,6 +414,7 @@ def build_hierarchy_diff(
         ],
         topic_links=links,
         chapter_contexts=list(contexts.values()),
+        relations=relations,
     )
 
 

@@ -48,6 +48,26 @@ def get_graph_by_course(
         )
 
 
+@router.get("/relations/{course_id}")
+def get_graph_relations(
+    course_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Typed relations between the course's concepts (PART_OF, EXAMPLE_OF, CONTRASTS_WITH, RELATED_TO), for the
+    graph's detailed view. The prerequisite graph itself comes from GET /graph/course/{course_id}."""
+    course = _get_accessible_course(db, course_id, current_user)
+    if current_user.role.lower() == "student":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Students don't have direct access to the concept graph.")
+    try:
+        return {"relations": neo4j_service.get_concept_relations(_resolve_catalog_id(course), strict=True)}
+    except ConnectionError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The knowledge graph database (Neo4j) is unreachable right now. Please retry in a moment.",
+        )
+
+
 @router.get("/stats/{course_id}")
 def get_graph_stats(
     course_id: int,

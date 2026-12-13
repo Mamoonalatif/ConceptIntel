@@ -384,6 +384,9 @@ const CourseDetail: React.FC = () => {
           concepts: kept,
           new_concept_count: kept.filter((c) => c.is_new).length,
           new_relationship_count: kept.reduce((n, c) => n + c.prerequisites.length, 0),
+          // A relation pointing at a concept the teacher removed goes with it.
+          relations: (reviewRevision.diff.relations || []).filter(
+            (r) => !removedConcepts.has(r.source) && !removedConcepts.has(r.target)),
         };
         if (editedDiff.chapters && editedDiff.topic_links) {
           const key = (ch: number, topic: string) => `${ch}|${topic}`;
@@ -1195,6 +1198,9 @@ const CourseDetail: React.FC = () => {
                 <span>{reviewRevision.diff.new_concept_count} new concept(s)</span>
                 <span>{reviewRevision.diff.matched_existing_count} already existed</span>
                 <span>{reviewRevision.diff.new_relationship_count} new prerequisite link(s)</span>
+                {(reviewRevision.diff.relations || []).length > 0 && (
+                  <span>{(reviewRevision.diff.relations || []).length} other relation(s)</span>
+                )}
                 {removedConcepts.size > 0 && (
                   <span className="text-rose-500 font-semibold">{removedConcepts.size} removed by you</span>
                 )}
@@ -1246,6 +1252,21 @@ const CourseDetail: React.FC = () => {
                     })
                   )}
                 </div>
+              )}
+
+              {(reviewRevision.diff.relations || []).length > 0 && (
+                <details className="rounded-xl border border-border bg-background p-3">
+                  <summary className="text-xs font-semibold text-text-secondary cursor-pointer">
+                    Other relations between concepts ({(reviewRevision.diff.relations || []).length})
+                  </summary>
+                  <ul className="mt-2 space-y-1 text-xs text-text-secondary">
+                    {(reviewRevision.diff.relations || []).map((r, i) => (
+                      <li key={i} className={removedConcepts.has(r.source) || removedConcepts.has(r.target) ? 'line-through opacity-50' : ''}>
+                        {r.source} <span className="font-semibold text-primary">{r.type.toLowerCase().replace(/_/g, ' ')}</span> {r.target}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               )}
 
               {reviewRevision.diff.concepts.map((concept, i) => (

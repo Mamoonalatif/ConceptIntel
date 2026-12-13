@@ -1821,6 +1821,29 @@
     "title": "ConceptNodeUpdate",
     "type": "object"
    },
+   "ConceptRelationItem": {
+    "properties": {
+     "source": {
+      "title": "Source",
+      "type": "string"
+     },
+     "target": {
+      "title": "Target",
+      "type": "string"
+     },
+     "type": {
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "source",
+     "target",
+     "type"
+    ],
+    "title": "ConceptRelationItem",
+    "type": "object"
+   },
    "ContactMessageCreate": {
     "properties": {
      "email": {
@@ -4421,6 +4444,14 @@
       "title": "New Relationship Count",
       "type": "integer"
      },
+     "relations": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ConceptRelationItem"
+      },
+      "title": "Relations",
+      "type": "array"
+     },
      "topic_links": {
       "default": [],
       "items": {
@@ -4473,6 +4504,14 @@
       "default": 0,
       "title": "New Relationship Count",
       "type": "integer"
+     },
+     "relations": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ConceptRelationItem"
+      },
+      "title": "Relations",
+      "type": "array"
      },
      "topic_links": {
       "default": [],
@@ -20344,6 +20383,52 @@
      }
     ],
     "summary": "Generate Node Material",
+    "tags": [
+     "Concept Graph"
+    ]
+   }
+  },
+  "/api/graph/relations/{course_id}": {
+   "get": {
+    "description": "Typed relations between the course's concepts (PART_OF, EXAMPLE_OF, CONTRASTS_WITH, RELATED_TO), for the\ngraph's detailed view. The prerequisite graph itself comes from GET /graph/course/{course_id}.",
+    "operationId": "get_graph_relations_api_graph_relations__course_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Get Graph Relations",
     "tags": [
      "Concept Graph"
     ]
