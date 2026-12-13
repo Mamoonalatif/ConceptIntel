@@ -1,0 +1,18 @@
+# Run from the repo root:  docker compose -f airflow/docker-compose.yml up --build
+# UI: http://localhost:8080  (the generated admin password is printed in the container logs)
+services:
+  airflow:
+    build:
+      context: ..
+      dockerfile: airflow/Dockerfile
+    command: standalone
+    ports:
+      - "8080:8080"
+    env_file:
+      - ../backend/.env
+    environment:
+      PYTHONPATH: /opt/airflow/backend
+      AUTOMATION_ENABLED: "false"   # Airflow owns the schedule; keep the API's thread off
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ../backend:/opt/airflow/backend

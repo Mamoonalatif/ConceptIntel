@@ -16,7 +16,11 @@ Deploy:   copy this file into $AIRFLOW_HOME/dags and set  PYTHONPATH=<repo>/back
 from datetime import datetime, timedelta
 
 from airflow import DAG
-from airflow.operators.python import PythonOperator
+from airflow.operators.python import ExternalPythonOperator
+
+# Interpreter of the backend's own virtualenv (see airflow/Dockerfile). Outside Docker, point this at
+# your backend venv's python. The callables below run there, so they import the app lazily.
+BACKEND_PYTHON = "/home/airflow/backend-venv/bin/python"
 
 DEFAULT_ARGS = {"owner": "conceptintel", "retries": 2, "retry_delay": timedelta(minutes=5)}
 
@@ -48,7 +52,8 @@ with DAG(
     max_active_runs=1,
     tags=["conceptintel"],
 ) as daily:
-    PythonOperator(task_id="teacher_automation", python_callable=_daily_automation)
+    ExternalPythonOperator(task_id="teacher_automation", python=BACKEND_PYTHON, python_callable=_daily_automation,
+                           expect_airflow=False)
 
 with DAG(
     dag_id="conceptintel_reminders",
@@ -59,4 +64,5 @@ with DAG(
     max_active_runs=1,
     tags=["conceptintel"],
 ) as reminders:
-    PythonOperator(task_id="send_due_reminders", python_callable=_send_reminders)
+    ExternalPythonOperator(task_id="send_due_reminders", python=BACKEND_PYTHON, python_callable=_send_reminders,
+                           expect_airflow=False)
