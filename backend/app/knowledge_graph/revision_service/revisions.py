@@ -196,7 +196,7 @@ def merge_diff_into_graph(catalog_id: int, diff: GraphDiff) -> None:
     if diff.chapters:
         neo4j_service.merge_outline_hierarchy_bulk(
             catalog_id,
-            [{"number": c.number, "title": c.title, "topics": [{"name": t.name} for t in c.topics]}
+            [{"number": c.number, "title": c.title, "topics": [{"name": t.name, "extra": t.extra} for t in c.topics]}
              for c in diff.chapters],
         )
         neo4j_service.link_topic_concepts_bulk(

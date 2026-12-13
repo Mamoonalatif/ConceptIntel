@@ -191,6 +191,9 @@ class Settings:
     # Vision model for image captioning during RAG ingestion. Routed through
     # OpenRouter for the same reason as embeddings.
     VISION_MODEL: str = os.getenv("VISION_MODEL", "openai/gpt-4o-mini")
+    # Reads handwritten/scanned pages (student submissions, photographed notes). Needs a stronger vision model
+    # than captioning does: handwriting, math and code are far beyond EasyOCR. Gemini direct only; "" disables it.
+    HANDWRITING_MODEL: str = os.getenv("HANDWRITING_MODEL", "gemini-3.5-flash")
 
     # Redis (app-level cache: concept extraction results keyed by content hash, and
     # short-TTL caching of read-heavy graph endpoints). Not used by Airflow itself.

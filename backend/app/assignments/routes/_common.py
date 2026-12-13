@@ -16,7 +16,11 @@ from app.database.models import Assignment, AssignmentSubmission, Enrollment
 from app.knowledge_graph.services import neo4j_service
 from app.upload.services import get_content_type
 
-SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".doc", ".pptx", ".ppt", ".txt", ".zip", ".jpg", ".jpeg", ".png"}
+SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".doc", ".pptx", ".ppt", ".txt", ".zip", ".jpg", ".jpeg", ".png",
+                        # source code and notebooks (read as text), plus data/markdown a student may hand in
+                        ".md", ".csv", ".xlsx", ".html", ".htm", ".py", ".java", ".c", ".cpp", ".h", ".hpp", ".cs",
+                        ".js", ".ts", ".jsx", ".tsx", ".sql", ".sh", ".php", ".go", ".rs", ".kt", ".swift", ".r",
+                        ".m", ".css", ".json", ".xml", ".yaml", ".yml", ".ipynb"}
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
 MAX_TEXT_SUBMISSION_CHARS = 50_000  # typed answers; ~10k words is plenty for any assignment
 # How long a grading lock is honored before being treated as abandoned (e.g. the

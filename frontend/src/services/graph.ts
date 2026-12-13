@@ -18,6 +18,21 @@ export interface GraphDiff {
   new_concept_count: number;
   matched_existing_count: number;
   new_relationship_count: number;
+  // Chapter-aware runs only: the outline's topics (plus any topic the book has that the outline lacks).
+  chapters?: DiffChapter[];
+  topic_links?: DiffTopicLink[];
+}
+
+export interface DiffChapter {
+  number: number;
+  title: string;
+  topics: Array<{ name: string; /** True for a topic found in the book but missing from the approved outline. */ extra?: boolean }>;
+}
+
+export interface DiffTopicLink {
+  chapter_number: number;
+  topic_name: string;
+  concept_name: string;
 }
 
 // A background job that builds a graph from course material.

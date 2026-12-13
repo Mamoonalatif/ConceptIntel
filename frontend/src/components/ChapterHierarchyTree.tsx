@@ -43,7 +43,14 @@ export const ChapterHierarchyTree: React.FC<{ courseId: number; refreshKey?: num
                 <ul className="ml-6 space-y-2 pb-2">
                   {ch.topics.map((t) => (
                     <li key={t.name}>
-                      <div className="text-[13px] font-semibold text-text-secondary">{t.name}</div>
+                      <div className="text-[13px] font-semibold text-text-secondary">
+                        {t.name}
+                        {t.extra && (
+                          <span className="ml-2 text-[10px] font-semibold uppercase tracking-wide text-amber-600 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5" title="Found in the course material but not in the approved outline">
+                            not in outline
+                          </span>
+                        )}
+                      </div>
                       {t.concepts.length === 0 ? (
                         <div className="text-[12px] text-text-muted ml-3">No concepts yet</div>
                       ) : (

@@ -116,6 +116,10 @@ def _extract_submission_text(file_bytes: bytes, extension: str) -> str:
         tmp_path = Path(tmp.name)
     try:
         text, _used_ocr = extract_text_from_file(tmp_path, file_type)
+        from app.upload.services import CODE_TYPES
+        if file_type in CODE_TYPES and text.strip():
+            # Say it is source code so the grader judges correctness/style/logic, not prose.
+            return f"[Student source code - {file_type} file]\n{text}"
         return text
     finally:
         tmp_path.unlink(missing_ok=True)

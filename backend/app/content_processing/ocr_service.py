@@ -27,14 +27,22 @@ def _get_reader():
 
 def _ocr_pixmap(pix: "fitz.Pixmap") -> str:
     """Runs OCR on a rendered page image and returns joined recognized text."""
-    reader = _get_reader()
     image_bytes = pix.tobytes("png")
+    from app.rag.images import transcribe_page_image
+    text = transcribe_page_image(image_bytes)  # handwriting/math/code aware; None -> fall back
+    if text:
+        return text
+    reader = _get_reader()
     results = reader.readtext(image_bytes, detail=0, paragraph=True)
     return "\n".join(results)
 
 
 def ocr_image_file(filepath: Path) -> str:
     """OCRs a standalone image file (jpg/jpeg/png)."""
+    from app.rag.images import transcribe_page_image
+    text = transcribe_page_image(Path(filepath).read_bytes())
+    if text:
+        return text
     reader = _get_reader()
     results = reader.readtext(str(filepath), detail=0, paragraph=True)
     return "\n".join(results)

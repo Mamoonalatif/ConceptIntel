@@ -155,6 +155,9 @@ const CourseDetail: React.FC = () => {
   const [reviewNotes, setReviewNotes] = useState('');
   // Concept names the teacher dropped from the proposal during review.
   const [removedConcepts, setRemovedConcepts] = useState<Set<string>>(new Set());
+  // Teacher's decision per "extra" topic (in the book but not the outline), keyed "chapter|topic":
+  // keep it (optionally renamed) or merge its concepts into one of the chapter's outline topics.
+  const [extraTopicEdits, setExtraTopicEdits] = useState<Record<string, { name: string; mergeInto: string }>>({});
   const [showEnrollEdit, setShowEnrollEdit] = useState(false);
   const [enrollEnd, setEnrollEnd] = useState('');
   const [enrollStatus, setEnrollStatus] = useState('Open');
@@ -351,6 +354,7 @@ const CourseDetail: React.FC = () => {
     setError('');
     setReviewNotes('');
     setRemovedConcepts(new Set());
+    setExtraTopicEdits({});
     try {
       const revision = await contentProcessingService.getJobRevision(jobId);
       setReviewRevision(revision);
@@ -370,7 +374,8 @@ const CourseDetail: React.FC = () => {
       // If the teacher removed concepts, send the trimmed diff so only what they kept
       // goes on to the coordinator (links pointing at a removed concept go too).
       let editedDiff: GraphDiff | undefined;
-      if (action === 'confirm' && removedConcepts.size > 0) {
+      const hasTopicEdits = Object.values(extraTopicEdits).some((e) => e.mergeInto || e.name);
+      if (action === 'confirm' && (removedConcepts.size > 0 || hasTopicEdits)) {
         const kept = reviewRevision.diff.concepts
           .filter((c) => !removedConcepts.has(c.name))
           .map((c) => ({ ...c, prerequisites: c.prerequisites.filter((p) => !removedConcepts.has(p)) }));
@@ -380,6 +385,25 @@ const CourseDetail: React.FC = () => {
           new_concept_count: kept.filter((c) => c.is_new).length,
           new_relationship_count: kept.reduce((n, c) => n + c.prerequisites.length, 0),
         };
+        if (editedDiff.chapters && editedDiff.topic_links) {
+          const key = (ch: number, topic: string) => `${ch}|${topic}`;
+          // Merged extra topics disappear; renamed ones change name; links follow whichever applies.
+          editedDiff.chapters = editedDiff.chapters.map((ch) => ({
+            ...ch,
+            topics: ch.topics.flatMap((t) => {
+              const e = t.extra ? extraTopicEdits[key(ch.number, t.name)] : undefined;
+              if (e?.mergeInto) return [];
+              return [{ ...t, name: (e?.name || '').trim() || t.name }];
+            }),
+          }));
+          editedDiff.topic_links = editedDiff.topic_links
+            .filter((l) => !removedConcepts.has(l.concept_name))
+            .map((l) => {
+              const e = extraTopicEdits[key(l.chapter_number, l.topic_name)];
+              if (!e) return l;
+              return { ...l, topic_name: e.mergeInto || (e.name || '').trim() || l.topic_name };
+            });
+        }
       }
       await contentProcessingService.teacherReview(reviewRevision.id, action, editedDiff, reviewNotes || undefined);
       setSuccess(
@@ -390,6 +414,7 @@ const CourseDetail: React.FC = () => {
       setReviewRevision(null);
       setReviewNotes('');
       setRemovedConcepts(new Set());
+    setExtraTopicEdits({});
       const jobsData = await contentProcessingService.listJobsForCourse(idNum);
       setPipelineJobs(jobsData);
     } catch (err: any) {
@@ -788,7 +813,7 @@ const CourseDetail: React.FC = () => {
                   <input
                     type="file"
                     id="file-upload"
-                    accept=".pdf,.docx,.pptx,.ppt,.txt"
+                    accept=".pdf,.docx,.pptx,.ppt,.txt,.md,.html,.htm,.csv,.xlsx,.jpg,.jpeg,.png"
                     onChange={handleFileUpload}
                     disabled={uploading}
                     className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
@@ -928,7 +953,7 @@ const CourseDetail: React.FC = () => {
                                   type="file"
                                   id={`replace-file-input-${file.id}`}
                                   className="hidden"
-                                  accept=".pdf,.docx,.pptx,.ppt,.txt"
+                                  accept=".pdf,.docx,.pptx,.ppt,.txt,.md,.html,.htm,.csv,.xlsx,.jpg,.jpeg,.png"
                                   onChange={(e) => handleFileReplace(file.id, e)}
                                   disabled={uploading}
                                 />
@@ -1176,6 +1201,52 @@ const CourseDetail: React.FC = () => {
               </div>
 
               <DiffGraphPreview concepts={reviewRevision.diff.concepts} className="h-72 mb-2" />
+
+              {/* Topics the book teaches that the approved outline does not list. */}
+              {(reviewRevision.diff.chapters || []).some((ch) => ch.topics.some((t) => t.extra)) && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-3">
+                  <div>
+                    <p className="text-sm font-bold text-amber-800">Topics not in your outline</p>
+                    <p className="text-xs text-amber-700 mt-0.5">
+                      The course material covers these, but your approved outline does not list them. Keep each as a new topic
+                      (you can rename it), or merge its concepts into an outline topic.
+                    </p>
+                  </div>
+                  {(reviewRevision.diff.chapters || []).flatMap((ch) =>
+                    ch.topics.filter((t) => t.extra).map((t) => {
+                      const k = `${ch.number}|${t.name}`;
+                      const edit = extraTopicEdits[k] || { name: t.name, mergeInto: '' };
+                      const outlineTopics = ch.topics.filter((o) => !o.extra);
+                      const concepts = (reviewRevision.diff.topic_links || [])
+                        .filter((l) => l.chapter_number === ch.number && l.topic_name === t.name).map((l) => l.concept_name);
+                      return (
+                        <div key={k} className="bg-white border border-amber-200 rounded-lg p-3 space-y-2">
+                          <p className="text-[11px] text-text-muted">Chapter {ch.number}: {ch.title}</p>
+                          <div className="flex flex-wrap gap-2 items-center">
+                            <input
+                              value={edit.name}
+                              disabled={!!edit.mergeInto}
+                              onChange={(e) => setExtraTopicEdits((prev) => ({ ...prev, [k]: { ...edit, name: e.target.value } }))}
+                              className="flex-1 min-w-[10rem] px-2.5 py-1.5 text-sm border border-border rounded-lg bg-background disabled:opacity-50"
+                              aria-label={`Name of new topic ${t.name}`}
+                            />
+                            <select
+                              value={edit.mergeInto}
+                              onChange={(e) => setExtraTopicEdits((prev) => ({ ...prev, [k]: { ...edit, mergeInto: e.target.value } }))}
+                              className="px-2.5 py-1.5 text-sm border border-border rounded-lg bg-background"
+                              aria-label={`What to do with topic ${t.name}`}
+                            >
+                              <option value="">Keep as a new topic</option>
+                              {outlineTopics.map((o) => <option key={o.name} value={o.name}>Merge into: {o.name}</option>)}
+                            </select>
+                          </div>
+                          {concepts.length > 0 && <p className="text-xs text-text-secondary">Concepts: {concepts.join(', ')}</p>}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
 
               {reviewRevision.diff.concepts.map((concept, i) => (
                 <div key={i} className={`bg-background border border-border rounded-xl p-4 ${removedConcepts.has(concept.name) ? 'opacity-50' : ''}`}>

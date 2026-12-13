@@ -42,6 +42,9 @@ class ConceptDiffItem(BaseModel):
 # diffs saved before the hierarchy existed still validate. ──────────────────────────
 class OutlineTopicItem(BaseModel):
     name: str
+    # True for a topic the AI found in the book that the approved outline does not list - flagged for the
+    # teacher to accept, rename or merge into an outline topic before it reaches the graph.
+    extra: bool = False
 
 
 class OutlineChapterItem(BaseModel):

@@ -19,7 +19,13 @@ _ALLOWED_MIME_SUBSTRINGS: dict[str, tuple[str, ...]] = {
     ".jpg": ("image/jpeg",),
     ".jpeg": ("image/jpeg",),
     ".png": ("image/png",),
+    ".xlsx": ("officedocument.spreadsheetml", "application/zip", "application/x-zip"),
 }
+# Text-like formats: libmagic reports them as text/*, json, xml, or (when it can't tell) octet-stream-free text.
+for _ext in (".md", ".html", ".htm", ".csv", ".py", ".java", ".c", ".cpp", ".h", ".hpp", ".cs", ".js", ".ts", ".jsx",
+             ".tsx", ".sql", ".sh", ".php", ".go", ".rs", ".kt", ".swift", ".r", ".m", ".css", ".json", ".xml",
+             ".yaml", ".yml", ".ipynb"):
+    _ALLOWED_MIME_SUBSTRINGS[_ext] = ("text/", "application/json", "application/xml", "application/x-")
 
 
 def sniff_mime(content: bytes) -> str:

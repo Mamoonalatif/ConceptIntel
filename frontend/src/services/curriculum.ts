@@ -43,7 +43,7 @@ export interface HierarchyConcept {
 export interface HierarchyChapter {
   number: number;
   title: string;
-  topics: Array<{ name: string; concepts: HierarchyConcept[] }>;
+  topics: Array<{ name: string; extra?: boolean; concepts: HierarchyConcept[] }>;
 }
 
 export const curriculumService = {

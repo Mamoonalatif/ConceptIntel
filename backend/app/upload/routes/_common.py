@@ -9,7 +9,8 @@ from app.upload.services import store_file
 from app.rag.validation import validate_file_content
 
 # Allowed upload file types (checked by extension, then verified by content sniffing).
-SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".pptx", ".ppt", ".txt", ".jpg", ".jpeg", ".png"}
+SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".pptx", ".ppt", ".txt", ".md", ".html", ".htm", ".csv", ".xlsx",
+                        ".jpg", ".jpeg", ".png"}
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
 
 

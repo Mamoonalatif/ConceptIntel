@@ -9,6 +9,80 @@ from app.config import settings
 
 # Image extensions that are always run through OCR.
 IMAGE_TYPES = {"jpg", "jpeg", "png"}
+# Source-code and plain-text formats read as UTF-8 text (student code submissions, notes, data files).
+CODE_TYPES = {"py", "java", "c", "cpp", "h", "hpp", "cs", "js", "ts", "jsx", "tsx", "sql", "sh", "php", "go", "rs",
+              "kt", "swift", "r", "m", "css", "json", "xml", "yaml", "yml", "ipynb"}
+TEXT_LIKE_TYPES = {"txt", "md", "markdown", "html", "htm", "csv"} | CODE_TYPES
+
+
+def _collect_slide_text(shapes, out: list) -> None:
+    """Text of every shape on a slide, including tables (row by row) and text inside grouped shapes."""
+    for shape in shapes:
+        if getattr(shape, "has_table", False) and shape.has_table:
+            for row in shape.table.rows:
+                cells = [c.text.strip() for c in row.cells if c.text.strip()]
+                if cells:
+                    out.append(" | ".join(cells))
+        elif hasattr(shape, "shapes"):  # a group: recurse
+            _collect_slide_text(shape.shapes, out)
+        elif hasattr(shape, "text") and shape.text:
+            out.append(shape.text)
+
+
+def _html_to_text(raw: str) -> str:
+    """Visible text of an HTML page (scripts/styles dropped), one block per line."""
+    from html.parser import HTMLParser
+
+    class _P(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.out, self.skip = [], 0
+
+        def handle_starttag(self, tag, attrs):
+            if tag in ("script", "style"):
+                self.skip += 1
+
+        def handle_endtag(self, tag):
+            if tag in ("script", "style") and self.skip:
+                self.skip -= 1
+
+        def handle_data(self, data):
+            if not self.skip and data.strip():
+                self.out.append(data.strip())
+
+    p = _P()
+    p.feed(raw)
+    return "\n".join(p.out)
+
+
+def _csv_to_text(raw: str) -> str:
+    """A CSV as readable lines: 'header: value; header: value' per row, so the meaning survives chunking."""
+    import csv
+    import io
+    rows = list(csv.reader(io.StringIO(raw)))
+    if not rows:
+        return ""
+    header, body = rows[0], rows[1:]
+    if not body:
+        return ", ".join(header)
+    return "\n".join("; ".join(f"{h}: {v}" for h, v in zip(header, r) if v.strip()) for r in body)
+
+
+def _xlsx_to_text(filepath) -> str:
+    """Every sheet of a workbook in the same 'header: value' form as CSV (values only, not formulas)."""
+    import openpyxl
+    wb = openpyxl.load_workbook(filepath, read_only=True, data_only=True)
+    parts = []
+    for ws in wb.worksheets:
+        rows = [["" if c is None else str(c) for c in r] for r in ws.iter_rows(values_only=True)]
+        rows = [r for r in rows if any(x.strip() for x in r)]
+        if not rows:
+            continue
+        header, body = rows[0], rows[1:]
+        parts.append(f"Sheet: {ws.title}")
+        parts.extend("; ".join(f"{h}: {v}" for h, v in zip(header, r) if v.strip()) for r in body)
+    wb.close()
+    return "\n".join(parts)
 
 
 def extract_text_from_file(filepath: Path, file_type: str) -> tuple[str, bool]:
@@ -42,6 +116,11 @@ def extract_text_from_file(filepath: Path, file_type: str) -> tuple[str, bool]:
         for paragraph in doc.paragraphs:
             if paragraph.text:
                 text_list.append(paragraph.text)
+        for table in doc.tables:  # tables live outside doc.paragraphs and were silently skipped
+            for row in table.rows:
+                cells = [c.text.strip() for c in row.cells if c.text.strip()]
+                if cells:
+                    text_list.append(" | ".join(cells))
         text = "\n".join(text_list)
 
     elif file_type in ("pptx", "ppt"):
@@ -49,9 +128,12 @@ def extract_text_from_file(filepath: Path, file_type: str) -> tuple[str, bool]:
             prs = pptx.Presentation(filepath)
             text_list = []
             for slide in prs.slides:
-                for shape in slide.shapes:
-                    if hasattr(shape, "text") and shape.text:
-                        text_list.append(shape.text)
+                _collect_slide_text(slide.shapes, text_list)
+                # Speaker notes often hold the real explanation behind terse slide bullets.
+                if slide.has_notes_slide and slide.notes_slide.notes_text_frame is not None:
+                    notes = (slide.notes_slide.notes_text_frame.text or "").strip()
+                    if notes:
+                        text_list.append(f"Speaker notes: {notes}")
             text = "\n".join(text_list)
         except Exception as e:
             if file_type == "ppt":
@@ -61,13 +143,22 @@ def extract_text_from_file(filepath: Path, file_type: str) -> tuple[str, bool]:
                 )
             raise ValueError(f"Failed to parse PowerPoint slides: {str(e)}")
 
-    elif file_type == "txt":
+    elif file_type in TEXT_LIKE_TYPES:
         with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
             text = f.read()
+        if file_type in ("html", "htm"):
+            text = _html_to_text(text)
+        elif file_type == "csv":
+            text = _csv_to_text(text)
+
+    elif file_type == "xlsx":
+        text = _xlsx_to_text(filepath)
 
     else:
         raise ValueError(f"Unsupported file type: {file_type}")
 
+    if file_type in CODE_TYPES:
+        return text.rstrip() + "\n", used_ocr  # indentation is meaning in code - never collapse it
     return clean_extracted_text(text), used_ocr
 
 

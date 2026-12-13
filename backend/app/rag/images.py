@@ -53,7 +53,10 @@ def is_captioning_configured() -> bool:
     """True only when OpenRouter is genuinely usable. Deliberately not just
     `bool(key)`: a placeholder value would let the ingestion pipeline enter the
     captioning branch and burn one failed API call per extracted image."""
-    key = settings.OPENROUTER_API_KEY
+    if settings.GEMINI_DIRECT:
+        key = settings.GEMINI_API_KEY  # Gemini direct never uses the OpenRouter key
+    else:
+        key = settings.OPENROUTER_API_KEY
     if not key or key.startswith("your_"):
         return False
     # With GEMINI_DIRECT the client talks to Google, which rejects an OpenRouter-style
@@ -221,4 +224,55 @@ def caption_image(image_bytes: bytes, course_name: str) -> Optional[str]:
         return caption
     except Exception as e:
         logger.warning("Image captioning failed, skipping this image: %s", e)
+        return None
+
+
+# ---------------------------------------------------------------------------------------------
+# Transcription of handwritten / scanned pages (student submissions, photographed notes).
+# ---------------------------------------------------------------------------------------------
+TRANSCRIBE_PROMPT = """Transcribe everything written on this page exactly as it appears. It may be \
+handwritten, printed, or a mix, and may contain mathematics, diagrams or source code.
+- Keep the original order, line breaks and numbering.
+- Write mathematics in plain text / LaTeX-style (e.g. x^2 + 3x = 0, \\int_0^1 x dx).
+- Reproduce source code verbatim, preserving indentation.
+- For a diagram, add one short line in square brackets describing it, e.g. [diagram: flowchart with 3 boxes].
+- If a word is illegible write [illegible]; never guess or invent content.
+Return only the transcription, with no commentary."""
+
+
+def is_handwriting_vision_configured() -> bool:
+    """True when the handwriting model can be called (Gemini direct with a real Gemini model id)."""
+    model = settings.HANDWRITING_MODEL
+    key = settings.GEMINI_API_KEY
+    return bool(settings.GEMINI_DIRECT and model and "/" not in model and key and not key.startswith("your_"))
+
+
+@trace_ai_call("handwriting-transcription")
+def transcribe_page_image(image_bytes: bytes) -> Optional[str]:
+    """Reads one page image with a vision model. Returns None on any failure so callers fall back to
+    EasyOCR - transcription improves quality but must never be the only way to read a file."""
+    if not is_handwriting_vision_configured():
+        return None
+    try:
+        from app.content_processing.generation_service import _get_client
+        client = _get_client()
+        if client is None:
+            return None
+        b64 = base64.b64encode(image_bytes).decode("utf-8")
+        mime = _detect_image_mime(image_bytes)
+        response = client.chat.completions.create(
+            model=settings.HANDWRITING_MODEL,
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": TRANSCRIBE_PROMPT},
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+            ]}],
+            temperature=0.0,
+            max_tokens=4000,
+            timeout=90.0,
+            extra_body={"reasoning_effort": "low"},
+        )
+        text = (response.choices[0].message.content or "").strip()
+        return text or None
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Vision transcription failed, falling back to OCR: %s", e)
         return None

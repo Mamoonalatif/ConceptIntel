@@ -6063,6 +6063,11 @@
    },
    "OutlineTopicItem": {
     "properties": {
+     "extra": {
+      "default": false,
+      "title": "Extra",
+      "type": "boolean"
+     },
      "name": {
       "title": "Name",
       "type": "string"

@@ -49,7 +49,9 @@ The text may come from OCR; silently fix obvious OCR/typo noise.
 
 For every distinct concept this text actually TEACHES, return:
   - topic: the ONE outline topic above it belongs under, copied exactly. Pick the best
-    fit; never invent a topic.
+    fit. Only if the concept clearly belongs under NONE of them (the book teaches something
+    the outline does not list), return topic "NOT IN OUTLINE" and add "suggested_topic": a
+    short Title Case topic name for it. Never force a concept under a topic it does not fit.
   - name: canonical Title Case noun phrase on a single line (the standard textbook term).
   - description: general 1-2 sentence explanation of what the concept IS, valid for the
     whole course (not specific to this chapter).
@@ -67,8 +69,8 @@ numbers, figure/table labels. Returning {{"concepts": []}} is correct for text w
 teachable subject matter. One idea = one entry (merge reworded variants). A concept is
 roughly one textbook section: assessable by a few questions.
 {existing_block}
-Respond ONLY with JSON:
-{{"concepts": [{{"topic": "...", "name": "...", "description": "...", "chapter_notes": "...",
+Respond ONLY with JSON ("suggested_topic" only when topic is "NOT IN OUTLINE"):
+{{"concepts": [{{"topic": "...", "suggested_topic": "", "name": "...", "description": "...", "chapter_notes": "...",
 "difficulty": "Medium", "importance_score": 7, "learning_outcomes": "...", "prerequisites": []}}]}}"""
 
 JUDGE_PROMPT = """Two items from the same university course. Are they the SAME concept - the same idea a
@@ -86,6 +88,14 @@ Respond ONLY with JSON: {"results": [{"id": 0, "new_info": "..."}]} (use "" when
 
 
 # ── step 1: extraction ───────────────────────────────────────────────────────
+
+NOT_IN_OUTLINE = "not in outline"
+
+
+def _clean_topic_name(raw: str) -> str:
+    """A single-line, trimmed topic name (the AI's suggestion for an extra topic)."""
+    return " ".join((raw or "").split())[:80]
+
 
 def _match_topic(raw: str, topics: List[str]) -> Optional[str]:
     """The outline topic a model-returned topic string refers to (exact, then fuzzy)."""
@@ -108,22 +118,39 @@ def _merge_chunk_results(chunk_results: List[Dict[str, Any]], topics: List[str])
     for result in chunk_results:
         for c in result.get("concepts", []):
             key = _dedup_key(c["name"])
-            topic = _match_topic(c.get("topic", ""), topics)
+            raw_topic = _clean_topic_name(c.get("topic", ""))
+            suggested = _clean_topic_name(c.get("suggested_topic", ""))
+            is_sentinel = raw_topic.lower() == NOT_IN_OUTLINE
+            topic = None if is_sentinel else _match_topic(raw_topic, topics)
+            extra = False
+            if topic is None:
+                # Not an outline topic: the book teaches something the outline lacks. Keep it under a NEW
+                # topic flagged "extra" for the teacher instead of forcing it under an unrelated one.
+                # Only when the model explicitly said "NOT IN OUTLINE" AND named a topic - a garbled topic string
+                # is not evidence of a real new topic, so it falls back to an outline topic below.
+                proposed_match = _match_topic(suggested, topics) if suggested else None
+                if proposed_match:
+                    topic = proposed_match
+                elif is_sentinel and suggested:
+                    topic, extra = suggested, True
             notes = (c.get("chapter_notes") or "").strip()
             if key not in merged:
-                merged[key] = dict(c, topic=topic, chapter_notes=notes)
+                merged[key] = dict(c, topic=topic, extra_topic=extra, chapter_notes=notes)
                 continue
             m = merged[key]
             if len(c.get("description") or "") > len(m.get("description") or ""):
                 m["description"] = c["description"]
             if notes and notes.lower() not in (m.get("chapter_notes") or "").lower():
                 m["chapter_notes"] = f"{m.get('chapter_notes', '')} {notes}".strip()
-            m["topic"] = m.get("topic") or topic
+            if not m.get("topic"):
+                m["topic"], m["extra_topic"] = topic, extra
             for p in c.get("prerequisites", []):
                 if p not in m["prerequisites"]:
                     m["prerequisites"].append(p)
     out = list(merged.values())
-    fallback = next((c["topic"] for c in out if c.get("topic")), None) or (topics[0] if topics else None)
+    # A concept with no topic at all falls back to an OUTLINE topic (never to an extra one).
+    fallback = next((c["topic"] for c in out if c.get("topic") and not c.get("extra_topic")), None) \
+        or (topics[0] if topics else None)
     for c in out:
         c["topic"] = c.get("topic") or fallback
         c["chapter_notes"] = (c.get("chapter_notes") or "")[:MAX_NOTES_CHARS]
@@ -231,6 +258,7 @@ def build_hierarchy_diff(
     matched = 0
 
     chapter_topics = {c["number"]: (list(c.get("topics") or []) or [c["title"]]) for c in outline}
+    extra_topics: Dict[int, List[str]] = {}         # chapter -> topics the book has but the outline lacks
 
     for chapter in sorted(outline, key=lambda c: c["number"]):
         number = chapter["number"]
@@ -252,6 +280,9 @@ def build_hierarchy_diff(
             canonical = target or raw
             name_mapping[raw] = canonical
             topic = cand.get("topic") or chapter_topics[number][0]
+            if cand.get("extra_topic") and _dedup_key(topic) not in {_dedup_key(t) for t in chapter_topics[number]} \
+                    and topic not in extra_topics.setdefault(number, []):
+                extra_topics[number].append(topic)
             notes = (cand.get("chapter_notes") or "").strip()
 
             if target is None:
@@ -319,7 +350,8 @@ def build_hierarchy_diff(
         chapters=[
             OutlineChapterItem(
                 number=c["number"], title=c["title"],
-                topics=[OutlineTopicItem(name=t) for t in chapter_topics[c["number"]]],
+                topics=[OutlineTopicItem(name=t) for t in chapter_topics[c["number"]]]
+                + [OutlineTopicItem(name=t, extra=True) for t in extra_topics.get(c["number"], [])],
             )
             for c in sorted(outline, key=lambda c: c["number"])
         ],

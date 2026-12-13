@@ -28,6 +28,7 @@ class ChapterHierarchyMixin:
             WITH c, ch
             UNWIND ch.topics AS tp
             MERGE (t:Topic {catalog_id: $catalog_id, chapter_number: ch.number, name: tp.name})
+            ON CREATE SET t.extra = coalesce(tp.extra, false)
             SET t.id = toString($catalog_id) + '_ch' + toString(ch.number) + '_' + toLower(replace(tp.name, ' ', '_'))
             MERGE (c)-[:HAS_TOPIC]->(t)
             """,
@@ -114,7 +115,7 @@ class ChapterHierarchyMixin:
             OPTIONAL MATCH (t)-[:COVERS]->(c:Concept)
             OPTIONAL MATCH (c)-[:IN_CHAPTER]->(cc:ChapterContext {chapter_number: ch.number})
             RETURN ch.number AS chapter_number, ch.title AS chapter_title,
-                   t.name AS topic, c.id AS concept_id, c.name AS concept_name,
+                   t.name AS topic, t.extra AS topic_extra, c.id AS concept_id, c.name AS concept_name,
                    cc.summary AS summary, cc.adds_nothing AS adds_nothing
             ORDER BY ch.number
             """,
@@ -128,7 +129,7 @@ class ChapterHierarchyMixin:
             )
             if r["topic"] is None:
                 continue
-            topic = ch["topics"].setdefault(r["topic"], {"name": r["topic"], "concepts": []})
+            topic = ch["topics"].setdefault(r["topic"], {"name": r["topic"], "extra": bool(r.get("topic_extra")), "concepts": []})
             if r["concept_name"] is not None:
                 topic["concepts"].append({
                     "id": r["concept_id"], "name": r["concept_name"],
