@@ -115,6 +115,9 @@ class Settings:
     # Model that writes concept games first. Games are long, self-contained HTML/CSS/JS programs,
     # so a full model beats the lighter GENERATION_MODEL (which produced thin, button-less games).
     GAME_MODEL: str = os.getenv("GAME_MODEL", "gemini-3.5-flash")
+    # How long the game model may "think" before writing the page (Gemini direct only): minimal|low|medium|high,
+    # or "" to leave the model default. Game generation was measured at ~160 s with default thinking.
+    GAME_REASONING_EFFORT: str = os.getenv("GAME_REASONING_EFFORT", "low")
     # Fireworks AI (OpenAI-compatible). When FIREWORKS_API_KEY is set, animated games are written by
     # FIREWORKS_GAME_MODEL first and Gemini becomes the fallback chain.
     FIREWORKS_API_KEY: str = os.getenv("FIREWORKS_API_KEY", "")

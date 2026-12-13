@@ -432,6 +432,9 @@ def generate_concept_game(
     else:
         client = _client_or_raise()
         primary_model, primary_extra = settings.GAME_MODEL, _reasoning_extra_body()
+        if settings.GEMINI_DIRECT and settings.GAME_REASONING_EFFORT:
+            # Cap hidden thinking: the page is mostly code the model can write directly.
+            primary_extra = {**primary_extra, "reasoning_effort": settings.GAME_REASONING_EFFORT}
     base_user_content = _build_user_prompt(concept_name, concept_description, difficulty, rag_context)
 
     last_error = None
