@@ -13,7 +13,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.curriculum.segmenter import ChapterRef, segment_text
 from app.database.models import (
@@ -30,8 +30,11 @@ def _bad(code: int, detail: str) -> HTTPException:
 # ── outline ──────────────────────────────────────────────────────────────────
 
 def get_outline(db: Session, catalog_id: int) -> List[OutlineChapter]:
+    # Topics are loaded in the same call (one extra query for ALL chapters). Lazy-loading them cost one round
+    # trip per chapter against the remote DB - ~13 extra queries for a 13-chapter outline.
     return (
-        db.query(OutlineChapter).filter(OutlineChapter.catalog_id == catalog_id)
+        db.query(OutlineChapter).options(selectinload(OutlineChapter.topics))
+        .filter(OutlineChapter.catalog_id == catalog_id)
         .order_by(OutlineChapter.number).all()
     )
 
@@ -193,17 +196,22 @@ def chapter_coverage(db: Session, course_id: int, catalog_id: int) -> List[Dict[
     chapter's text could be located. `ready` = at least one complete, located segment
     in a fully-processed file - the only state that allows concept generation."""
     out = []
-    for ch in get_outline(db, catalog_id):
-        rows = (
+    chapters = get_outline(db, catalog_id)
+    # ONE query for every chapter's files (it used to be one query per chapter).
+    by_chapter: Dict[int, list] = {}
+    if chapters:
+        for s, f in (
             db.query(FileChapterSegment, UploadedFile)
             .join(UploadedFile, UploadedFile.id == FileChapterSegment.file_id)
-            .filter(FileChapterSegment.chapter_id == ch.id, UploadedFile.course_id == course_id)
+            .filter(FileChapterSegment.chapter_id.in_([c.id for c in chapters]), UploadedFile.course_id == course_id)
             .all()
-        )
+        ):
+            by_chapter.setdefault(s.chapter_id, []).append((s, f))
+    for ch in chapters:
         files = [
             {"file_id": f.id, "filename": f.filename, "method": s.method, "complete": s.complete,
              "file_status": f.status}
-            for s, f in rows
+            for s, f in by_chapter.get(ch.id, [])
         ]
         ready = any(
             f["method"] in ("heading", "whole_file") and f["complete"] and f["file_status"] == "Completed"

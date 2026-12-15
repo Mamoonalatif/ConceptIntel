@@ -924,14 +924,17 @@ const CourseDetail: React.FC = () => {
                               <>
                                 {file.material_kind !== 'outline' && (
                                   <button
-                                    onClick={async () => {
-                                      try {
-                                        const next = !file.visible_to_students;
-                                        await uploadService.setFileVisibility(file.id, next);
-                                        setFiles((prev) => prev.map((f) => (f.id === file.id ? { ...f, visible_to_students: next } : f)));
-                                      } catch (err) {
+                                    onClick={() => {
+                                      // Instant: flip the badge now, tell the server in the background, and put it back
+                                      // (with an error) only if the server refuses.
+                                      const prevValue = !!file.visible_to_students;
+                                      const setVisible = (v: boolean) =>
+                                        setFiles((prev) => prev.map((f) => (f.id === file.id ? { ...f, visible_to_students: v } : f)));
+                                      setVisible(!prevValue);
+                                      uploadService.setFileVisibility(file.id, !prevValue).catch((err) => {
+                                        setVisible(prevValue);
                                         setError(apiErrorMessage(err, 'Could not change visibility.'));
-                                      }
+                                      });
                                     }}
                                     className={`inline-flex items-center gap-1 px-2 py-1 border rounded-lg text-[11px] font-bold transition-all ${
                                       file.visible_to_students

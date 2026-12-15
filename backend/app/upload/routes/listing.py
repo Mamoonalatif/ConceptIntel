@@ -8,7 +8,7 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status, Response
 from fastapi.responses import FileResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.database.connection import get_db
 from app.database.models import UploadedFile, Course, User
@@ -80,7 +80,9 @@ def list_course_files(
             detail="Course not found"
         )
     assert_course_access(db, course, current_user)
-    q = db.query(UploadedFile).filter(UploadedFile.course_id == course_id)
+    # The response is metadata only. extracted_text is the WHOLE document (a book is megabytes) and was being
+    # pulled from the remote database for every file on every poll just to be thrown away.
+    q = db.query(UploadedFile).options(defer(UploadedFile.extracted_text)).filter(UploadedFile.course_id == course_id)
     if current_user.role == "student":
         q = q.filter(UploadedFile.visible_to_students.is_(True))
     return q.all()
