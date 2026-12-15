@@ -186,6 +186,8 @@ def segment_file(db: Session, file_id: int) -> List[FileChapterSegment]:
     rows = get_file_segments(db, file_id)
     if not file or not rows or not file.extracted_text:
         return rows
+    if any(r.method == "mapped" for r in rows):   # the teacher confirmed this mapping; never overwrite it
+        return rows
     chapter_by_id = {c.id: c for c in db.query(OutlineChapter).filter(
         OutlineChapter.id.in_([r.chapter_id for r in rows])).all()}
     refs = [ChapterRef(id=c.id, number=c.number, title=c.title) for c in chapter_by_id.values()]
@@ -250,29 +252,32 @@ def propose_book_mapping(db: Session, file: UploadedFile, catalog_id: int) -> Di
         "book_chapters": [{"number": b.number, "title": b.title, "start_char": b.start_char,
                            "chars": b.end_char - b.start_char} for b in book],
         "mapping": [{"chapter_id": c["id"], "number": c["number"], "title": c["title"],
-                     "book_chapter": suggestion.get(c["id"])} for c in outline],
+                     "book_chapters": suggestion.get(c["id"], [])} for c in outline],
     }
 
 
 def confirm_book_mapping(db: Session, file: UploadedFile, catalog_id: int,
-                         mapping: Dict[int, Optional[int]]) -> List[FileChapterSegment]:
-    """Step 2: saves the teacher's confirmed mapping {outline chapter id: book chapter number | None}. The book's
-    chapter positions are recomputed here from the file's own text (never taken from the client)."""
-    from app.curriculum.book_chapters import find_book_chapters
+                         mapping: Dict[int, List[int]]) -> List[FileChapterSegment]:
+    """Step 2: saves the teacher's confirmed mapping {outline chapter id: [book chapter numbers]} (empty = not in
+    this book; several = the outline chapter spans several book chapters). The book's chapter positions are
+    recomputed here from the file's own text (never taken from the client)."""
+    from app.curriculum.book_chapters import find_book_chapters, ranges_for
     text = _file_for_mapping(file)
     ids = check_chapter_ids(db, catalog_id, list(mapping.keys()))
-    book = {b.number: b for b in find_book_chapters(text)}
-    bad = sorted({n for n in mapping.values() if n is not None and n not in book})
+    chapters = find_book_chapters(text)
+    known = {b.number for b in chapters}
+    bad = sorted({n for nums in mapping.values() for n in nums if n not in known})
     if bad:
         raise _bad(status.HTTP_400_BAD_REQUEST, f"This book has no chapter {bad}.")
     db.query(FileChapterSegment).filter(FileChapterSegment.file_id == file.id).delete()
     rows = []
     for cid in ids:
-        b = book.get(mapping[cid]) if mapping[cid] is not None else None
-        rows.append(FileChapterSegment(
-            file_id=file.id, chapter_id=cid, complete=True,
-            method="mapped" if b else "unresolved",
-            start_char=b.start_char if b else None, end_char=b.end_char if b else None))
+        spans = ranges_for(chapters, mapping[cid])
+        if not spans:
+            rows.append(FileChapterSegment(file_id=file.id, chapter_id=cid, complete=True, method="unresolved"))
+        for start, end in spans:
+            rows.append(FileChapterSegment(file_id=file.id, chapter_id=cid, complete=True, method="mapped",
+                                           start_char=start, end_char=end))
     db.add_all(rows)
     db.commit()
     return get_file_segments(db, file.id)
@@ -304,11 +309,11 @@ def chapter_coverage(db: Session, course_id: int, catalog_id: int) -> List[Dict[
         ):
             by_chapter.setdefault(s.chapter_id, []).append((s, f))
     for ch in chapters:
-        files = [
-            {"file_id": f.id, "filename": f.filename, "method": s.method, "complete": s.complete,
-             "file_status": f.status}
-            for s, f in by_chapter.get(ch.id, [])
-        ]
+        files = list({
+            f.id: {"file_id": f.id, "filename": f.filename, "method": s.method, "complete": s.complete,
+                   "file_status": f.status}
+            for s, f in by_chapter.get(ch.id, [])    # a chapter mapped onto several ranges of one file lists it once
+        }.values())
         ready = any(
             f["method"] in READY_METHODS and f["complete"] and f["file_status"] == "Completed"
             for f in files
@@ -362,7 +367,7 @@ def chapter_texts(db: Session, course_id: int, chapter_ids: List[int]) -> Dict[i
             FileChapterSegment.method.in_(READY_METHODS),
         ).all()
     )
-    for seg, f in rows:
+    for seg, f in sorted(rows, key=lambda r: (r[0].file_id, r[0].start_char or 0)):
         if f.extracted_text and seg.start_char is not None and seg.end_char is not None:
             texts[seg.chapter_id].append(f.extracted_text[seg.start_char:seg.end_char])
     return {i: "\n\n".join(parts) for i, parts in texts.items()}

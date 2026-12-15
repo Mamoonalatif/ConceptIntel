@@ -138,7 +138,8 @@ def find_concept_sources(
                 FileChapterSegment.file_id.in_(list(files)), FileChapterSegment.chapter_id.in_(list(chapters))
             ).all():
                 ch = chapters[seg.chapter_id]
-                chapter_files.setdefault(ch.number, []).append((seg.file_id, ch.title))
+                if (seg.file_id, ch.title) not in chapter_files.setdefault(ch.number, []):
+                    chapter_files[ch.number].append((seg.file_id, ch.title))
 
     # concept name -> {chapter number: summary} from the graph (empty if Neo4j is down)
     contexts: Dict[str, Dict[int, str]] = {}

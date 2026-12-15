@@ -150,7 +150,7 @@ def declare_chapters(file_id: int, body: DeclareChaptersIn, background_tasks: Ba
 
 
 class ConfirmMappingIn(BaseModel):
-    # One entry per outline chapter: the book chapter number it matches, or null for "this book doesn't cover it".
+    # One entry per outline chapter: {chapter_id, book_chapters: [numbers]} - empty = "this book doesn't cover it".
     mapping: List[dict]
 
 
@@ -175,8 +175,12 @@ def confirm_chapter_map(file_id: int, body: ConfirmMappingIn, db: Session = Depe
         raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found.")
     course = _teacher_course(db, file.course_id, teacher)
     try:
-        mapping = {int(m["chapter_id"]): (int(m["book_chapter"]) if m.get("book_chapter") is not None else None)
-                   for m in body.mapping}
+        mapping = {}
+        for m in body.mapping:
+            nums = m.get("book_chapters")
+            if nums is None:      # tolerate the single-number form
+                nums = [m["book_chapter"]] if m.get("book_chapter") is not None else []
+            mapping[int(m["chapter_id"])] = sorted({int(n) for n in nums})
     except (KeyError, TypeError, ValueError):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Each mapping entry needs chapter_id and book_chapter.")
     rows = service.confirm_book_mapping(db, file, _catalog_id(course), mapping)

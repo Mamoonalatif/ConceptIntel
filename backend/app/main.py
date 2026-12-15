@@ -144,6 +144,10 @@ try:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         conn.commit()
     models.Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        # A chapter can now be mapped onto several ranges of one book (see curriculum/book_chapters.py).
+        conn.execute(text("ALTER TABLE file_chapter_segments DROP CONSTRAINT IF EXISTS uq_file_chapter"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_file_chapter ON file_chapter_segments (file_id, chapter_id)"))
     # create_all() cannot add columns to an existing table, so the similar-assignment /
     # misconception columns are ensured here too (idempotent; same as
     # scripts/add_similarity_misconception_columns.py) - otherwise an existing database

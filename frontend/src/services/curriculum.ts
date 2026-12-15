@@ -48,7 +48,7 @@ export interface HierarchyChapter {
 
 export interface BookMapProposal {
   book_chapters: { number: number; title: string; start_char: number; chars: number }[];
-  mapping: { chapter_id: number; number: number; title: string; book_chapter: number | null }[];
+  mapping: { chapter_id: number; number: number; title: string; book_chapters: number[] }[];
 }
 
 export const curriculumService = {
@@ -79,8 +79,8 @@ export const curriculumService = {
     const res = await api.post(`/curriculum/files/${fileId}/chapter-map`, {}, { timeout: 90000 });
     return res.data;
   },
-  // Saves the teacher's confirmed mapping: one entry per outline chapter, book_chapter null = "not in this book".
-  confirmBookMapping: async (fileId: number, mapping: { chapter_id: number; book_chapter: number | null }[]) => {
+  // Saves the teacher's confirmed mapping: one entry per outline chapter, book_chapters [] = "not in this book".
+  confirmBookMapping: async (fileId: number, mapping: { chapter_id: number; book_chapters: number[] }[]) => {
     const res = await api.post(`/curriculum/files/${fileId}/chapter-map/confirm`, { mapping }, { timeout: 60000 });
     return res.data;
   },

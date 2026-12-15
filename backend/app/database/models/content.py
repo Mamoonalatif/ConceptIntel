@@ -1,5 +1,5 @@
 """Uploaded course files and the RAG chunk store (pgvector), plus chapter outline structures extracted from files."""
-from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Text, Boolean, UniqueConstraint, func
+from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Text, Boolean, UniqueConstraint, Index, func
 from sqlalchemy.orm import relationship
 from pgvector.sqlalchemy import Vector
 from app.config import settings
@@ -123,7 +123,9 @@ class FileChapterSegment(Base):
     teacher confirmed the file holds the WHOLE chapter - concepts are only generated
     from complete chapters."""
     __tablename__ = "file_chapter_segments"
-    __table_args__ = (UniqueConstraint("file_id", "chapter_id", name="uq_file_chapter"),)
+    # One row per (file, chapter) normally; a chapter mapped onto several NON-adjacent chapters of a whole book has one
+    # row per range (so this is an index, not a unique constraint - main.py drops the old constraint on startup).
+    __table_args__ = (Index("ix_file_chapter", "file_id", "chapter_id"),)
 
     id = Column(Integer, primary_key=True, index=True)
     file_id = Column(Integer, ForeignKey("uploaded_files.id"), nullable=False, index=True)

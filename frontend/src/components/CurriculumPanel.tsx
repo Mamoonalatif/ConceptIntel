@@ -59,7 +59,7 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
   const [existingFileId, setExistingFileId] = useState<number | ''>('');
   // AI chapter mapping for a whole-book PDF: the proposal the teacher is reviewing, and their edits to it.
   const [mapProposal, setMapProposal] = useState<BookMapProposal | null>(null);
-  const [mapEdits, setMapEdits] = useState<Record<number, number | null>>({});
+  const [mapEdits, setMapEdits] = useState<Record<number, number[]>>({});
 
   const load = useCallback(async () => {
     try {
@@ -147,7 +147,7 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
     if (existingFileId === '') return;
     const p = await curriculumService.proposeBookMapping(existingFileId);
     setMapProposal(p);
-    setMapEdits(Object.fromEntries(p.mapping.map((m) => [m.chapter_id, m.book_chapter])));
+    setMapEdits(Object.fromEntries(p.mapping.map((m) => [m.chapter_id, m.book_chapters])));
     if (p.book_chapters.length === 0) {
       setNotice('No chapter headings were found in this file, so it cannot be split by chapter. Upload per-chapter files instead.');
     }
@@ -156,7 +156,7 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
   const handleConfirmMap = () => run('confirmMap', async () => {
     if (existingFileId === '' || !mapProposal) return;
     await curriculumService.confirmBookMapping(
-      existingFileId, mapProposal.mapping.map((m) => ({ chapter_id: m.chapter_id, book_chapter: mapEdits[m.chapter_id] ?? null })));
+      existingFileId, mapProposal.mapping.map((m) => ({ chapter_id: m.chapter_id, book_chapters: (mapEdits[m.chapter_id] ?? []).filter((n) => n > 0) })));
     setMapProposal(null);
     setNotice('Chapter mapping saved. Chapters matched to a book chapter are ready for concept generation.');
     await load();
@@ -346,23 +346,42 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
             {mapProposal && mapProposal.book_chapters.length > 0 && (
               <div className="space-y-2">
                 <p className="text-xs font-semibold text-text-primary">
-                  Found {mapProposal.book_chapters.length} chapters in the book. Check each match, change any that is wrong:
+                  Found {mapProposal.book_chapters.length} chapters in the book. Check each match; an outline chapter can use several book chapters:
                 </p>
                 <div className="space-y-1.5">
                   {mapProposal.mapping.map((m) => (
                     <div key={m.chapter_id} className="flex flex-wrap items-center gap-2 text-xs">
                       <span className="w-full sm:w-1/2 text-text-secondary">Ch {m.number}: {m.title}</span>
-                      <select
-                        value={mapEdits[m.chapter_id] ?? ''}
-                        onChange={(e) => setMapEdits({ ...mapEdits, [m.chapter_id]: e.target.value ? Number(e.target.value) : null })}
-                        className="flex-1 min-w-[12rem] px-2 py-1 border border-border rounded-lg bg-surface"
-                        aria-label={`Book chapter for outline chapter ${m.number}`}
-                      >
-                        <option value="">Not in this book</option>
-                        {mapProposal.book_chapters.map((b) => (
-                          <option key={b.number} value={b.number}>Book ch {b.number}: {b.title}</option>
+                      <div className="flex-1 min-w-[12rem] space-y-1">
+                        {(mapEdits[m.chapter_id] ?? []).length === 0 && (
+                          <p className="text-text-muted italic">Not in this book</p>
+                        )}
+                        {(mapEdits[m.chapter_id] ?? []).map((num, idx) => (
+                          <div key={idx} className="flex items-center gap-1">
+                            <select
+                              value={num}
+                              onChange={(e) => {
+                                const next = [...(mapEdits[m.chapter_id] ?? [])];
+                                next[idx] = Number(e.target.value);
+                                setMapEdits({ ...mapEdits, [m.chapter_id]: next });
+                              }}
+                              className="flex-1 px-2 py-1 border border-border rounded-lg bg-surface"
+                              aria-label={`Book chapter ${idx + 1} for outline chapter ${m.number}`}
+                            >
+                              {mapProposal.book_chapters.map((b) => (
+                                <option key={b.number} value={b.number}>Book ch {b.number}: {b.title}</option>
+                              ))}
+                            </select>
+                            <button type="button" title="Remove this book chapter" aria-label="Remove this book chapter"
+                              onClick={() => setMapEdits({ ...mapEdits, [m.chapter_id]: (mapEdits[m.chapter_id] ?? []).filter((_, i) => i !== idx) })}
+                              className="p-1 text-text-muted hover:text-red-600"><Trash2 className="w-3.5 h-3.5" /></button>
+                          </div>
                         ))}
-                      </select>
+                        <button type="button" className="text-primary hover:underline"
+                          onClick={() => setMapEdits({ ...mapEdits, [m.chapter_id]: [...(mapEdits[m.chapter_id] ?? []), mapProposal.book_chapters[0].number] })}>
+                          + Add a book chapter
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>

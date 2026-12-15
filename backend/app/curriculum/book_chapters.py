@@ -79,21 +79,24 @@ MAP_PROMPT = """You match a teacher's course outline to the chapters of a textbo
 The outline lists chapters with their topics. The book's own chapters are listed with their numbers and titles.
 Numbers and titles often differ between the two. Judge by what the chapter is about, using the outline's topics.
 
-Return JSON only: {"mapping": [{"outline_chapter": <outline number>, "book_chapter": <book chapter number or null>}]}
+Return JSON only: {"mapping": [{"outline_chapter": <outline number>, "book_chapters": [<book chapter numbers>]}]}
 Rules:
-- Use a book chapter number from the list, or null when the book has no chapter that covers that outline chapter.
-- One book chapter can serve several outline chapters; one outline chapter maps to ONE book chapter (the one where
-  it mainly starts).
-- Never invent a book chapter number that is not in the list. When unsure, answer null rather than guess."""
+- An outline chapter can need SEVERAL book chapters (e.g. an outline chapter on "Functions and Recursion" needs the
+  book's functions chapter and its recursion chapter). List every book chapter that teaches its topics, in book order.
+  Do not add a book chapter just because it is nearby; each one must really cover some of the outline chapter's topics.
+- One book chapter can also serve several outline chapters.
+- Use only book chapter numbers from the list. Use an empty list when the book has no chapter that covers the outline
+  chapter. When unsure, leave it out rather than guess."""
 
 
 def propose_mapping(
     outline: List[Dict], book: List[BookChapter], llm: Optional[Callable[[str, str], Dict]] = None,
-) -> Dict[int, Optional[int]]:
-    """{outline chapter id: book chapter number | None}. `outline` = [{id, number, title, topics}]."""
+) -> Dict[int, List[int]]:
+    """{outline chapter id: [book chapter numbers]} (empty list = not in this book). `outline` = [{id, number,
+    title, topics}]."""
     valid = {b.number for b in book}
     if not valid:
-        return {c["id"]: None for c in outline}
+        return {c["id"]: [] for c in outline}
     if llm is None:
         from app.curriculum.llm import call_json
         llm = lambda system, user: call_json(system, user, max_tokens=2000)   # noqa: E731
@@ -105,14 +108,29 @@ def propose_mapping(
     except Exception:
         raw = {}
     by_number = {c["number"]: c["id"] for c in outline}
-    out: Dict[int, Optional[int]] = {c["id"]: None for c in outline}
+    out: Dict[int, List[int]] = {c["id"]: [] for c in outline}
     for row in (raw.get("mapping") if isinstance(raw, dict) else None) or []:
         try:
             cid = by_number.get(int(row.get("outline_chapter")))
-            bn = row.get("book_chapter")
-            bn = int(bn) if bn is not None else None
+            wanted = row.get("book_chapters")
+            if wanted is None and row.get("book_chapter") is not None:     # tolerate the single-number form
+                wanted = [row.get("book_chapter")]
+            nums = [int(n) for n in (wanted or [])]
         except (TypeError, ValueError, AttributeError):
             continue
         if cid is not None:
-            out[cid] = bn if bn in valid else None     # an invented number is dropped, never trusted
+            out[cid] = sorted({n for n in nums if n in valid})   # an invented number is dropped, never trusted
     return out
+
+
+def ranges_for(chapters: List[BookChapter], numbers: List[int]) -> List[tuple]:
+    """(start, end) ranges covering the chosen book chapters. Chapters that sit next to each other in the book merge
+    into one range; separate ones stay separate ranges."""
+    chosen = sorted((c for c in chapters if c.number in set(numbers)), key=lambda c: c.start_char)
+    out: List[list] = []
+    for c in chosen:
+        if out and out[-1][1] == c.start_char:
+            out[-1][1] = c.end_char
+        else:
+            out.append([c.start_char, c.end_char])
+    return [tuple(r) for r in out]
