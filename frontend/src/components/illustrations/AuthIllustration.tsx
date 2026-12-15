@@ -17,7 +17,10 @@ export const AuthIllustration: React.FC<{ className?: string }> = ({ className =
       <span className="text-xs font-black text-indigo-500">Your Goals Matter</span>
     </div>
 
-    <FoxMascot pose="happy" role="student" size={210} animated={true} />
+    {/* Scales with the box the page gives it (never larger than 210px) so it can't spill over its neighbours. */}
+    <div className="w-full aspect-square mx-auto" style={{ maxWidth: 210 }}>
+      <FoxMascot pose="happy" role="student" size="100%" animated={true} />
+    </div>
   </div>
 );
 

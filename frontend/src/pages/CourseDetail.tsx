@@ -157,6 +157,9 @@ const CourseDetail: React.FC = () => {
   const [removedConcepts, setRemovedConcepts] = useState<Set<string>>(new Set());
   // Teacher's decision per "extra" topic (in the book but not the outline), keyed "chapter|topic":
   // keep it (optionally renamed) or merge its concepts into one of the chapter's outline topics.
+  // Whether the outline is approved: then chapter-based generation (step 3 above) is THE way to generate, and the
+  // older "generate from everything uploaded" button is hidden so there is one flow, not two.
+  const [outlineApproved, setOutlineApproved] = useState(false);
   const [extraTopicEdits, setExtraTopicEdits] = useState<Record<string, { name: string; mergeInto: string }>>({});
   const [showEnrollEdit, setShowEnrollEdit] = useState(false);
   const [enrollEnd, setEnrollEnd] = useState('');
@@ -759,8 +762,8 @@ const CourseDetail: React.FC = () => {
                       through review and approval. */}
                 </div>
                 <p className="text-text-secondary text-sm mb-4">
-                  Upload PDFs, slides, or documents, then use <span className="font-semibold">Generate (AI + Review)</span> below
-                  to extract concepts for review and coordinator approval.
+                  Upload PDFs, slides, or documents here, then open the <span className="font-semibold">Concept graph</span> tab to
+                  assign them to chapters and generate concepts for review and coordinator approval.
                 </p>
 
                 {/* Course material and the course outline are handled completely
@@ -1064,7 +1067,13 @@ const CourseDetail: React.FC = () => {
             per chapter -> concepts. Results flow into the same review pipeline below. */}
         {isTeacher && (
           <>
-            <CurriculumPanel courseId={idNum} onJobStarted={() => fetchData(true)} />
+            <CurriculumPanel
+              courseId={idNum}
+              onJobStarted={() => fetchData(true)}
+              files={files}
+              onFileUploaded={(f) => { if (f?.id) setFiles((prev) => [f, ...prev.filter((x) => x.id !== f.id)]); }}
+              onOutlineStatus={(st) => setOutlineApproved(st === 'Approved')}
+            />
             <ChapterHierarchyTree courseId={idNum} refreshKey={pipelineJobs.length + (latestJob?.status === 'Merged' ? 1 : 0)} />
           </>
         )}
@@ -1075,9 +1084,9 @@ const CourseDetail: React.FC = () => {
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-base font-bold text-text-primary flex items-center gap-2">
                 <Sparkles className="w-4.5 h-4.5 text-primary" />
-                AI-Reviewed Concept Graph
+                {outlineApproved ? 'Review & approval' : 'AI-Reviewed Concept Graph'}
               </h3>
-              <button
+              {!outlineApproved && <button
                 onClick={handleTriggerPipeline}
                 disabled={triggeringPipeline || completedFiles === 0 || (!!latestJob && NON_TERMINAL_JOB_STATUSES.includes(latestJob.status))}
                 className="btn-primary text-xs px-3.5 py-1.5"
@@ -1085,11 +1094,12 @@ const CourseDetail: React.FC = () => {
               >
                 {triggeringPipeline ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                 Generate (AI + Review)
-              </button>
+              </button>}
             </div>
             <p className="text-text-secondary text-sm mb-4">
-              Structures your uploaded material into concepts via AI, diffs it against the course's shared graph,
-              and requires your confirmation and the course coordinator's approval before anything is merged.
+              {outlineApproved
+                ? "Concepts you generate in step 3 above land here. You review them, then the course coordinator approves, before anything is merged into the graph."
+                : "Structures your uploaded material into concepts via AI, diffs it against the course's shared graph, and requires your confirmation and the course coordinator's approval before anything is merged."}
             </p>
 
             {latestJob ? (
@@ -1119,7 +1129,7 @@ const CourseDetail: React.FC = () => {
             ) : (
               <div className="text-text-muted text-xs text-center py-4">
                 <EmptyStateIllustration className="w-14 h-14 mx-auto mb-1" />
-                No AI review runs yet for this course.
+                {outlineApproved ? 'Nothing to review yet - generate concepts in step 3 above.' : 'No AI review runs yet for this course.'}
               </div>
             )}
           </div>

@@ -13,10 +13,19 @@ import {
 } from '../services/api';
 import { apiErrorMessage } from '../lib/apiError';
 
+/** The bits of an uploaded file this panel needs (the page owns the full list). */
+export interface PanelFile { id: number; filename: string; file_size?: number; status: string; material_kind?: string }
+
 interface Props {
   courseId: number;
   /** Called after a generation job starts so the page can refresh its job list. */
   onJobStarted?: () => void;
+  /** The course's uploaded files, so an existing one can be assigned to chapters instead of uploading it again. */
+  files?: PanelFile[];
+  /** Called with a file this panel just uploaded, so the page's Files list shows it immediately. */
+  onFileUploaded?: (file: any) => void;
+  /** Reports the outline's status ("None" | "Draft" | "Approved") so the page can show one generate flow. */
+  onOutlineStatus?: (status: string) => void;
 }
 
 type DraftChapter = { title: string; topicsText: string };
@@ -35,7 +44,7 @@ const METHOD_LABEL: Record<string, string> = {
   unresolved: 'start not found',
 };
 
-export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted }) => {
+export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files = [], onFileUploaded, onOutlineStatus }) => {
   const [outline, setOutline] = useState<OutlineState | null>(null);
   const [draft, setDraft] = useState<DraftChapter[]>([]);
   const [dirty, setDirty] = useState(false);
@@ -46,11 +55,13 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted }) => 
   const [busy, setBusy] = useState<string>('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [existingFileId, setExistingFileId] = useState<number | ''>('');
 
   const load = useCallback(async () => {
     try {
       const o = await curriculumService.getOutline(courseId);
       setOutline(o);
+      onOutlineStatus?.(o.status);
       setDraft((prev) => (dirty ? prev : toDraft(o)));
       if (o.status === 'Approved') {
         setCoverage((await curriculumService.getCoverage(courseId)).chapters);
@@ -107,12 +118,24 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted }) => 
     e.target.value = '';
     if (!file) return;
     run('upload', async () => {
-      await uploadService.uploadFile(courseId, file, 'material', { chapterIds: uploadChapters, chaptersComplete: wholeChapter });
+      const added = await uploadService.uploadFile(courseId, file, 'material', { chapterIds: uploadChapters, chaptersComplete: wholeChapter });
+      onFileUploaded?.(added);   // shows in the Files list right away, no page refresh needed
       setNotice(`"${file.name}" uploaded for ${uploadChapters.length} chapter(s). Processing started - the chapters below update when it finishes.`);
       setUploadChapters([]);
       await load();
     });
   };
+
+  // Assign a file that is already uploaded to the ticked chapters (no second upload of the same book).
+  const handleUseExisting = () => run('assign', async () => {
+    if (existingFileId === '') return;
+    const f = files.find((x) => x.id === existingFileId);
+    await curriculumService.declareChapters(existingFileId, uploadChapters, wholeChapter);
+    setNotice(`"${f?.filename ?? 'File'}" assigned to ${uploadChapters.length} chapter(s).`);
+    setUploadChapters([]);
+    setExistingFileId('');
+    await load();
+  });
 
   const handleGenerate = () => run('generate', async () => {
     const r = await curriculumService.generate(courseId, genChapters);
@@ -249,6 +272,37 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted }) => 
             </p>
           </div>
         </div>
+
+        {/* Or reuse a file that is already uploaded - e.g. a book uploaded from the Files tab. */}
+        {files.filter((f) => f.material_kind !== 'outline').length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-background p-3">
+            <span className="text-xs font-semibold text-text-secondary">Or use a file you already uploaded:</span>
+            <select
+              value={existingFileId}
+              onChange={(e) => setExistingFileId(e.target.value ? Number(e.target.value) : '')}
+              disabled={!!busy}
+              className="min-w-[14rem] max-w-full flex-1 px-2.5 py-1.5 text-xs border border-border rounded-lg bg-surface"
+              aria-label="Existing uploaded file"
+            >
+              <option value="">Choose a file...</option>
+              {files.filter((f) => f.material_kind !== 'outline').map((f) => (
+                <option key={f.id} value={f.id} disabled={f.status !== 'Completed'}>
+                  {f.filename}{f.status !== 'Completed' ? ` (${f.status})` : ''}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleUseExisting}
+              disabled={!!busy || existingFileId === '' || uploadChapters.length === 0}
+              title={uploadChapters.length === 0 ? 'Tick the chapter(s) first' : 'Assign this file to the ticked chapters'}
+              className="btn-primary text-xs px-3 py-1.5"
+            >
+              {busy === 'assign' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
+              Use for {uploadChapters.length || 'ticked'} chapter(s)
+            </button>
+          </div>
+        )}
       </section>
 
       {/* Step 3 - what is ready, generate */}

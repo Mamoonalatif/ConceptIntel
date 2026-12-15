@@ -7,7 +7,10 @@ export const GraphIllustration: React.FC<{ className?: string }> = ({ className 
       <span className="text-xl">🕸️</span>
       <span className="text-xs font-black text-teal-500">Knowledge Graph</span>
     </div>
-    <FoxMascot pose="excited" role="student" size={210} animated={true} />
+    {/* Scales with the box the page gives it (never larger than 210px) so it can't spill over its neighbours. */}
+    <div className="w-full aspect-square mx-auto" style={{ maxWidth: 210 }}>
+      <FoxMascot pose="excited" role="student" size="100%" animated={true} />
+    </div>
   </div>
 );
 

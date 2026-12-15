@@ -7,7 +7,10 @@ export const TeacherAccessIllustration: React.FC<{ className?: string }> = ({ cl
       <span className="text-xl">🔑</span>
       <span className="text-xs font-black text-emerald-500">Teacher Portal</span>
     </div>
-    <FoxMascot pose="focused" role="teacher" size={200} animated={true} />
+    {/* Scales with the box the page gives it (never larger than 200px) so it can't spill over its neighbours. */}
+    <div className="w-full aspect-square mx-auto" style={{ maxWidth: 200 }}>
+      <FoxMascot pose="focused" role="teacher" size="100%" animated={true} />
+    </div>
   </div>
 );
 
