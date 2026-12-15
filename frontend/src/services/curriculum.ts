@@ -17,7 +17,7 @@ export interface OutlineState {
 export interface ChapterCoverageFile {
   file_id: number;
   filename: string;
-  /** "pending" | "heading" | "whole_file" | "unresolved" */
+  /** "pending" | "heading" | "whole_file" | "mapped" | "unresolved" */
   method: string;
   complete: boolean;
   file_status: string;
@@ -46,6 +46,11 @@ export interface HierarchyChapter {
   topics: Array<{ name: string; extra?: boolean; concepts: HierarchyConcept[] }>;
 }
 
+export interface BookMapProposal {
+  book_chapters: { number: number; title: string; start_char: number; chars: number }[];
+  mapping: { chapter_id: number; number: number; title: string; book_chapter: number | null }[];
+}
+
 export const curriculumService = {
   getOutline: async (courseId: number): Promise<OutlineState> => {
     const res = await api.get(`/curriculum/${courseId}/outline`);
@@ -67,6 +72,16 @@ export const curriculumService = {
   // Assigns an already-uploaded file to the chapters it covers.
   declareChapters: async (fileId: number, chapterIds: number[], complete = true) => {
     const res = await api.post(`/curriculum/files/${fileId}/chapters`, { chapter_ids: chapterIds, complete });
+    return res.data;
+  },
+  // Whole-book PDFs: the book's own chapters + the AI's suggested match for each outline chapter (nothing saved).
+  proposeBookMapping: async (fileId: number): Promise<BookMapProposal> => {
+    const res = await api.post(`/curriculum/files/${fileId}/chapter-map`, {}, { timeout: 90000 });
+    return res.data;
+  },
+  // Saves the teacher's confirmed mapping: one entry per outline chapter, book_chapter null = "not in this book".
+  confirmBookMapping: async (fileId: number, mapping: { chapter_id: number; book_chapter: number | null }[]) => {
+    const res = await api.post(`/curriculum/files/${fileId}/chapter-map/confirm`, { mapping }, { timeout: 60000 });
     return res.data;
   },
   getCoverage: async (courseId: number): Promise<{ chapters: ChapterCoverage[] }> => {

@@ -149,6 +149,40 @@ def declare_chapters(file_id: int, body: DeclareChaptersIn, background_tasks: Ba
     return {"file_id": file.id, "segments": [_segment_json(r) for r in rows]}
 
 
+class ConfirmMappingIn(BaseModel):
+    # One entry per outline chapter: the book chapter number it matches, or null for "this book doesn't cover it".
+    mapping: List[dict]
+
+
+# UI→API: CurriculumPanel.tsx · "Find chapters with AI" button (handleProposeMap) → curriculumService.proposeBookMapping
+@router.post("/files/{file_id}/chapter-map")
+def propose_chapter_map(file_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
+    """Whole-book PDFs: finds the book's own chapters and suggests which one matches each outline chapter. Saves
+    nothing - the teacher confirms or corrects it first."""
+    file = db.query(UploadedFile).filter(UploadedFile.id == file_id).first()
+    if not file:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found.")
+    course = _teacher_course(db, file.course_id, teacher)
+    return service.propose_book_mapping(db, file, _catalog_id(course))
+
+
+# UI→API: CurriculumPanel.tsx · "Confirm mapping" button (handleConfirmMap) → curriculumService.confirmBookMapping
+@router.post("/files/{file_id}/chapter-map/confirm")
+def confirm_chapter_map(file_id: int, body: ConfirmMappingIn, db: Session = Depends(get_db),
+                        teacher: User = Depends(get_current_teacher)):
+    file = db.query(UploadedFile).filter(UploadedFile.id == file_id).first()
+    if not file:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found.")
+    course = _teacher_course(db, file.course_id, teacher)
+    try:
+        mapping = {int(m["chapter_id"]): (int(m["book_chapter"]) if m.get("book_chapter") is not None else None)
+                   for m in body.mapping}
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Each mapping entry needs chapter_id and book_chapter.")
+    rows = service.confirm_book_mapping(db, file, _catalog_id(course), mapping)
+    return {"file_id": file.id, "segments": [_segment_json(r) for r in rows]}
+
+
 def _segment_json(r) -> dict:
     return {"chapter_id": r.chapter_id, "method": r.method, "complete": r.complete,
             "start_char": r.start_char, "end_char": r.end_char}

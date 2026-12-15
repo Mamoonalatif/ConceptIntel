@@ -200,6 +200,9 @@ def segment_file(db: Session, file_id: int) -> List[FileChapterSegment]:
     return rows
 
 
+# Segment methods whose start/end are trustworthy enough to generate from. "mapped" = the teacher confirmed an
+# AI-suggested match between an outline chapter and a chapter of a whole-book PDF (see book_chapters.py).
+READY_METHODS = ("heading", "whole_file", "mapped")
 MIN_REAL_CHAPTER_CHARS = 1500
 MIN_BOOK_CHARS = 100_000
 TOC_ZONE_FRACTION = 0.05
@@ -224,6 +227,55 @@ def _reject_toc_segments(rows, text_len: int) -> None:
     for r in rows:
         if r.chapter_id in bad:
             r.method, r.start_char, r.end_char = "unresolved", None, None
+
+
+def _file_for_mapping(file: UploadedFile) -> str:
+    if file.material_kind != "material":
+        raise _bad(status.HTTP_400_BAD_REQUEST, "Only course material files can be mapped to chapters.")
+    if file.status != "Completed" or not file.extracted_text:
+        raise _bad(status.HTTP_409_CONFLICT, "This file has not finished processing yet.")
+    return file.extracted_text
+
+
+def propose_book_mapping(db: Session, file: UploadedFile, catalog_id: int) -> Dict[str, Any]:
+    """Step 1 of mapping a whole-book PDF: the book's own chapters plus the AI's suggested match for each outline
+    chapter. Nothing is saved; the teacher reviews it (confirm_book_mapping saves their answer)."""
+    from app.curriculum.book_chapters import find_book_chapters, propose_mapping
+    text = _file_for_mapping(file)
+    chapters = require_approved_outline(db, catalog_id)
+    book = find_book_chapters(text)
+    outline = [{"id": c.id, "number": c.number, "title": c.title, "topics": [t.name for t in c.topics]} for c in chapters]
+    suggestion = propose_mapping(outline, book)
+    return {
+        "book_chapters": [{"number": b.number, "title": b.title, "start_char": b.start_char,
+                           "chars": b.end_char - b.start_char} for b in book],
+        "mapping": [{"chapter_id": c["id"], "number": c["number"], "title": c["title"],
+                     "book_chapter": suggestion.get(c["id"])} for c in outline],
+    }
+
+
+def confirm_book_mapping(db: Session, file: UploadedFile, catalog_id: int,
+                         mapping: Dict[int, Optional[int]]) -> List[FileChapterSegment]:
+    """Step 2: saves the teacher's confirmed mapping {outline chapter id: book chapter number | None}. The book's
+    chapter positions are recomputed here from the file's own text (never taken from the client)."""
+    from app.curriculum.book_chapters import find_book_chapters
+    text = _file_for_mapping(file)
+    ids = check_chapter_ids(db, catalog_id, list(mapping.keys()))
+    book = {b.number: b for b in find_book_chapters(text)}
+    bad = sorted({n for n in mapping.values() if n is not None and n not in book})
+    if bad:
+        raise _bad(status.HTTP_400_BAD_REQUEST, f"This book has no chapter {bad}.")
+    db.query(FileChapterSegment).filter(FileChapterSegment.file_id == file.id).delete()
+    rows = []
+    for cid in ids:
+        b = book.get(mapping[cid]) if mapping[cid] is not None else None
+        rows.append(FileChapterSegment(
+            file_id=file.id, chapter_id=cid, complete=True,
+            method="mapped" if b else "unresolved",
+            start_char=b.start_char if b else None, end_char=b.end_char if b else None))
+    db.add_all(rows)
+    db.commit()
+    return get_file_segments(db, file.id)
 
 
 def get_file_segments(db: Session, file_id: int) -> List[FileChapterSegment]:
@@ -258,7 +310,7 @@ def chapter_coverage(db: Session, course_id: int, catalog_id: int) -> List[Dict[
             for s, f in by_chapter.get(ch.id, [])
         ]
         ready = any(
-            f["method"] in ("heading", "whole_file") and f["complete"] and f["file_status"] == "Completed"
+            f["method"] in READY_METHODS and f["complete"] and f["file_status"] == "Completed"
             for f in files
         )
         out.append({"chapter_id": ch.id, "number": ch.number, "title": ch.title, "ready": ready, "files": files})
@@ -307,7 +359,7 @@ def chapter_texts(db: Session, course_id: int, chapter_ids: List[int]) -> Dict[i
         .filter(
             FileChapterSegment.chapter_id.in_(chapter_ids), UploadedFile.course_id == course_id,
             UploadedFile.status == "Completed", FileChapterSegment.complete.is_(True),
-            FileChapterSegment.method.in_(("heading", "whole_file")),
+            FileChapterSegment.method.in_(READY_METHODS),
         ).all()
     )
     for seg, f in rows:

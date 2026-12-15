@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import {
   curriculumService, uploadService,
-  type OutlineState, type ChapterCoverage,
+  type OutlineState, type ChapterCoverage, type BookMapProposal,
 } from '../services/api';
 import { apiErrorMessage } from '../lib/apiError';
 
@@ -41,6 +41,7 @@ const METHOD_LABEL: Record<string, string> = {
   whole_file: 'whole file',
   heading: 'chapter found in file',
   pending: 'waiting for text',
+  mapped: 'matched to a book chapter',
   unresolved: 'start not found',
 };
 
@@ -56,6 +57,9 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [existingFileId, setExistingFileId] = useState<number | ''>('');
+  // AI chapter mapping for a whole-book PDF: the proposal the teacher is reviewing, and their edits to it.
+  const [mapProposal, setMapProposal] = useState<BookMapProposal | null>(null);
+  const [mapEdits, setMapEdits] = useState<Record<number, number | null>>({});
 
   const load = useCallback(async () => {
     try {
@@ -136,6 +140,25 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
     setNotice(`"${f?.filename ?? 'File'}" assigned to ${uploadChapters.length} chapter(s).`);
     setUploadChapters([]);
     setExistingFileId('');
+    await load();
+  });
+
+  const handleProposeMap = () => run('map', async () => {
+    if (existingFileId === '') return;
+    const p = await curriculumService.proposeBookMapping(existingFileId);
+    setMapProposal(p);
+    setMapEdits(Object.fromEntries(p.mapping.map((m) => [m.chapter_id, m.book_chapter])));
+    if (p.book_chapters.length === 0) {
+      setNotice('No chapter headings were found in this file, so it cannot be split by chapter. Upload per-chapter files instead.');
+    }
+  });
+
+  const handleConfirmMap = () => run('confirmMap', async () => {
+    if (existingFileId === '' || !mapProposal) return;
+    await curriculumService.confirmBookMapping(
+      existingFileId, mapProposal.mapping.map((m) => ({ chapter_id: m.chapter_id, book_chapter: mapEdits[m.chapter_id] ?? null })));
+    setMapProposal(null);
+    setNotice('Chapter mapping saved. Chapters matched to a book chapter are ready for concept generation.');
     await load();
   });
 
@@ -281,7 +304,7 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
             <span className="text-xs font-semibold text-text-secondary">Or use a file you already uploaded:</span>
             <select
               value={existingFileId}
-              onChange={(e) => setExistingFileId(e.target.value ? Number(e.target.value) : '')}
+              onChange={(e) => { setExistingFileId(e.target.value ? Number(e.target.value) : ''); setMapProposal(null); }}
               disabled={!!busy}
               className="min-w-[14rem] max-w-full flex-1 px-2.5 py-1.5 text-xs border border-border rounded-lg bg-surface"
               aria-label="Existing uploaded file"
@@ -303,6 +326,55 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
               {busy === 'assign' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
               Use for {uploadChapters.length || 'ticked'} chapter(s)
             </button>
+          </div>
+        )}
+
+        {/* Whole book: let the AI find the book's own chapters and suggest which matches each outline chapter. */}
+        {existingFileId !== '' && (
+          <div className="rounded-xl border border-border bg-background p-3 space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-[12px] text-text-muted flex-1 min-w-[16rem]">
+                Is this a whole book whose chapters are numbered differently from your outline? Let the AI find the book's
+                chapters and suggest which one matches each of yours. You check the result before anything is used.
+              </p>
+              <button type="button" onClick={handleProposeMap} disabled={!!busy} className="btn-ghost text-xs px-3 py-1.5">
+                {busy === 'map' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                {busy === 'map' ? 'Reading the book...' : 'Find chapters with AI'}
+              </button>
+            </div>
+
+            {mapProposal && mapProposal.book_chapters.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-text-primary">
+                  Found {mapProposal.book_chapters.length} chapters in the book. Check each match, change any that is wrong:
+                </p>
+                <div className="space-y-1.5">
+                  {mapProposal.mapping.map((m) => (
+                    <div key={m.chapter_id} className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="w-full sm:w-1/2 text-text-secondary">Ch {m.number}: {m.title}</span>
+                      <select
+                        value={mapEdits[m.chapter_id] ?? ''}
+                        onChange={(e) => setMapEdits({ ...mapEdits, [m.chapter_id]: e.target.value ? Number(e.target.value) : null })}
+                        className="flex-1 min-w-[12rem] px-2 py-1 border border-border rounded-lg bg-surface"
+                        aria-label={`Book chapter for outline chapter ${m.number}`}
+                      >
+                        <option value="">Not in this book</option>
+                        {mapProposal.book_chapters.map((b) => (
+                          <option key={b.number} value={b.number}>Book ch {b.number}: {b.title}</option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <button type="button" onClick={handleConfirmMap} disabled={!!busy} className="btn-primary text-xs px-3 py-1.5">
+                    {busy === 'confirmMap' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                    Confirm mapping
+                  </button>
+                  <button type="button" onClick={() => setMapProposal(null)} disabled={!!busy} className="btn-ghost text-xs px-3 py-1.5">Cancel</button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>
