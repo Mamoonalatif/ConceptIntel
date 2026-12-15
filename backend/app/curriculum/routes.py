@@ -6,7 +6,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.auth.routes import get_current_teacher, get_current_user
 from app.courses.access import assert_course_access
@@ -139,14 +139,17 @@ def declare_chapters(file_id: int, body: DeclareChaptersIn, background_tasks: Ba
                      db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
     """Step 3: say which chapters an uploaded file covers. One chapter = the file is that
     chapter; several = the file is scanned for where each one starts."""
-    file = db.query(UploadedFile).filter(UploadedFile.id == file_id).first()
+    # defer(): a whole book's text is millions of characters and this request does not need it (the background task
+    # that finds the chapters loads it itself) - loading it here added ~4s to every click.
+    file = db.query(UploadedFile).options(defer(UploadedFile.extracted_text)).filter(UploadedFile.id == file_id).first()
     if not file:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found.")
     course = _teacher_course(db, file.course_id, teacher)
+    fid, completed = file.id, file.status == "Completed"    # read before the commit expires `file` (see service)
     rows = service.declare_file_chapters(db, file, _catalog_id(course), body.chapter_ids, body.complete, segment=False)
-    if file.status == "Completed" and file.extracted_text:
-        background_tasks.add_task(service.segment_file_in_background, file.id)
-    return {"file_id": file.id, "segments": [_segment_json(r) for r in rows]}
+    if completed:    # segment_file does nothing for a file that has no text
+        background_tasks.add_task(service.segment_file_in_background, fid)
+    return {"file_id": fid, "segments": [_segment_json(r) for r in rows]}
 
 
 class ConfirmMappingIn(BaseModel):
@@ -160,7 +163,7 @@ def propose_chapter_map(file_id: int, background_tasks: BackgroundTasks, db: Ses
                         teacher: User = Depends(get_current_teacher)):
     """Whole-book PDFs: starts a background job that finds the book's own chapters and suggests which one matches
     each outline chapter. Saves nothing - read the result from GET /{course_id}/chapter-maps, then confirm."""
-    file = db.query(UploadedFile).filter(UploadedFile.id == file_id).first()
+    file = db.query(UploadedFile).options(defer(UploadedFile.extracted_text)).filter(UploadedFile.id == file_id).first()
     if not file:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found.")
     course = _teacher_course(db, file.course_id, teacher)
@@ -210,8 +213,9 @@ def confirm_chapter_map(file_id: int, body: ConfirmMappingIn, db: Session = Depe
             mapping[int(m["chapter_id"])] = sorted({int(n) for n in nums})
     except (KeyError, TypeError, ValueError):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Each mapping entry needs chapter_id and book_chapter.")
+    fid = file.id
     rows = service.confirm_book_mapping(db, file, _catalog_id(course), mapping)
-    return {"file_id": file.id, "segments": [_segment_json(r) for r in rows]}
+    return {"file_id": fid, "segments": [_segment_json(r) for r in rows]}
 
 
 def _segment_json(r) -> dict:

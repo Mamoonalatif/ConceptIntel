@@ -210,7 +210,9 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
     sessionStorage.removeItem(fileKey);
     setExistingFileId('');
     const ready = await refreshCoverageAndTickReady();
-    if (ready > 0) setNotice(`"${f?.filename ?? 'File'}" assigned. ${ready} chapter(s) are ready and ticked in step 3.`);
+    setNotice(ready > 0
+      ? `"${f?.filename ?? 'File'}" assigned. ${ready} chapter(s) are ready and ticked in step 3.`
+      : `"${f?.filename ?? 'File'}" assigned, but chapter starts are still being looked for or were not found. If this is a whole book, use "Find chapters with AI" below.`);
   });
 
   const handleProposeMap = async () => {
@@ -281,12 +283,12 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
       </div>
 
       {error && (
-        <div className="bg-red-50 border border-red-200 text-red-600 dark:bg-red-500/10 dark:border-red-500/30 dark:text-red-400 rounded-xl p-3 flex items-start gap-2 text-sm">
+        <div role="alert" className="sticky top-2 z-20 shadow-md bg-red-50 border border-red-200 text-red-600 dark:bg-red-950 dark:border-red-500/30 dark:text-red-400 rounded-xl p-3 flex items-start gap-2 text-sm">
           <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" /> {error}
         </div>
       )}
       {notice && (
-        <div className="bg-primary-muted border border-primary/20 text-primary rounded-xl p-3 flex items-start gap-2 text-sm">
+        <div role="status" className="sticky top-2 z-20 shadow-md bg-primary-muted border border-primary/20 text-primary rounded-xl p-3 flex items-start gap-2 text-sm backdrop-blur">
           <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" /> {notice}
         </div>
       )}

@@ -9,7 +9,7 @@ import logging
 import re
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.database.models import (
     ContentChunk, Course, FileChapterSegment, OutlineChapter, UploadedFile,
@@ -123,9 +123,9 @@ def find_concept_sources(
     if not concepts:
         return result
 
-    files = {f.id: f for f in db.query(UploadedFile).filter(
+    files = {f.id: f for f in db.query(UploadedFile).options(defer(UploadedFile.extracted_text)).filter(
         UploadedFile.course_id == course.id, UploadedFile.material_kind == "material",
-        UploadedFile.visible_to_students.is_(True)).all()}
+        UploadedFile.visible_to_students.is_(True)).all()}   # only names/ids are used; never load a book's full text
     if not files:
         return result
 

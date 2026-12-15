@@ -13,7 +13,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, selectinload, defer
 
 from app.curriculum.segmenter import ChapterRef, segment_text
 from app.database.models import (
@@ -154,15 +154,18 @@ def declare_file_chapters(
         raise _bad(status.HTTP_400_BAD_REQUEST, "Only course material files can be assigned to chapters.")
     ids = check_chapter_ids(db, catalog_id, chapter_ids)
 
-    db.query(FileChapterSegment).filter(FileChapterSegment.file_id == file.id).delete()
-    rows = [FileChapterSegment(file_id=file.id, chapter_id=i, method="pending", complete=complete) for i in ids]
+    # Read what is needed from `file` BEFORE the commit: commit expires it, and touching an expired attribute re-reads
+    # the whole row - for a whole book that is millions of characters of text (9s over the database link).
+    file_id, file_status = file.id, file.status
+    db.query(FileChapterSegment).filter(FileChapterSegment.file_id == file_id).delete()
+    rows = [FileChapterSegment(file_id=file_id, chapter_id=i, method="pending", complete=complete) for i in ids]
     db.add_all(rows)
     db.commit()
     # `segment=False` lets a web request return at once and find the chapters afterwards (see
     # segment_file_in_background): scanning a whole book is far too slow to do inside the click.
-    if segment and file.status == "Completed" and file.extracted_text:
-        segment_file(db, file.id)
-    return get_file_segments(db, file.id)
+    if segment and file_status == "Completed":
+        segment_file(db, file_id)
+    return get_file_segments(db, file_id)
 
 
 SEGMENTING: set = set()   # file ids whose chapter finding is running right now (so it is never started twice)
@@ -206,7 +209,13 @@ def start_map_job(file: UploadedFile, catalog_id: int) -> Dict[str, Any]:
     for this file it is returned unchanged (a double click must not start a second AI call)."""
     import time
     _prune_map_jobs()
-    _file_for_mapping(file)   # refuses a file that is not ready, before any job exists
+    # Refuse a file that is not ready before any job exists. Only the status is checked here: this runs inside the
+    # click's request, and loading a whole book's text just for a yes/no took seconds. The job itself loads the text
+    # and reports "no text" as its error.
+    if file.material_kind != "material":
+        raise _bad(status.HTTP_400_BAD_REQUEST, "Only course material files can be mapped to chapters.")
+    if file.status != "Completed":
+        raise _bad(status.HTTP_409_CONFLICT, "This file has not finished processing yet.")
     job = MAP_JOBS.get(file.id)
     if job and job["status"] == "running":
         return job
@@ -330,19 +339,20 @@ def confirm_book_mapping(db: Session, file: UploadedFile, catalog_id: int,
     bad = sorted({n for nums in mapping.values() for n in nums if n not in known})
     if bad:
         raise _bad(status.HTTP_400_BAD_REQUEST, f"This book has no chapter {bad}.")
-    db.query(FileChapterSegment).filter(FileChapterSegment.file_id == file.id).delete()
+    file_id = file.id   # read before the commit expires `file` (touching it afterwards re-reads the book's whole text)
+    db.query(FileChapterSegment).filter(FileChapterSegment.file_id == file_id).delete()
     rows = []
     for cid in ids:
         spans = ranges_for(chapters, mapping[cid])
         if not spans:
-            rows.append(FileChapterSegment(file_id=file.id, chapter_id=cid, complete=True, method="unresolved"))
+            rows.append(FileChapterSegment(file_id=file_id, chapter_id=cid, complete=True, method="unresolved"))
         for start, end in spans:
-            rows.append(FileChapterSegment(file_id=file.id, chapter_id=cid, complete=True, method="mapped",
+            rows.append(FileChapterSegment(file_id=file_id, chapter_id=cid, complete=True, method="mapped",
                                            start_char=start, end_char=end))
     db.add_all(rows)
     db.commit()
-    MAP_JOBS.pop(file.id, None)   # the proposal has been acted on
-    return get_file_segments(db, file.id)
+    MAP_JOBS.pop(file_id, None)   # the proposal has been acted on
+    return get_file_segments(db, file_id)
 
 
 def get_file_segments(db: Session, file_id: int) -> List[FileChapterSegment]:
@@ -366,6 +376,9 @@ def chapter_coverage(db: Session, course_id: int, catalog_id: int) -> List[Dict[
         for s, f in (
             db.query(FileChapterSegment, UploadedFile)
             .join(UploadedFile, UploadedFile.id == FileChapterSegment.file_id)
+            # The extracted text of a whole book is millions of characters and one copy came back PER CHAPTER (13
+            # copies over the database link = 40-60s). Coverage only needs the file's name and status.
+            .options(defer(UploadedFile.extracted_text))
             .filter(FileChapterSegment.chapter_id.in_([c.id for c in chapters]), UploadedFile.course_id == course_id)
             .all()
         ):
