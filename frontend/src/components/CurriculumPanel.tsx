@@ -30,6 +30,21 @@ interface Props {
 
 type DraftChapter = { title: string; topicsText: string };
 
+/** useState that also keeps its value in sessionStorage, so it survives this panel unmounting when the teacher
+ *  switches to another tab of the course page and back (it stays per browser tab, and is gone when the tab closes). */
+function usePersistedState<T>(key: string, initial: T): [T, React.Dispatch<React.SetStateAction<T>>] {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const saved = sessionStorage.getItem(key);
+      return saved !== null ? (JSON.parse(saved) as T) : initial;
+    } catch { return initial; }
+  });
+  useEffect(() => {
+    try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or blocked: just not persisted */ }
+  }, [key, value]);
+  return [value, setValue];
+}
+
 const toDraft = (o: OutlineState): DraftChapter[] =>
   o.chapters.map((c) => ({ title: c.title, topicsText: c.topics.join('\n') }));
 
@@ -50,9 +65,9 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
   const [draft, setDraft] = useState<DraftChapter[]>([]);
   const [dirty, setDirty] = useState(false);
   const [coverage, setCoverage] = useState<ChapterCoverage[]>([]);
-  const [uploadChapters, setUploadChapters] = useState<number[]>([]);
-  const [wholeChapter, setWholeChapter] = useState(true);
-  const [genChapters, setGenChapters] = useState<number[]>([]);
+  const [uploadChapters, setUploadChapters] = usePersistedState<number[]>(`curriculum-upload-chapters:${courseId}`, []);
+  const [wholeChapter, setWholeChapter] = usePersistedState<boolean>(`curriculum-whole-chapter:${courseId}`, true);
+  const [genChapters, setGenChapters] = usePersistedState<number[]>(`curriculum-gen-chapters:${courseId}`, []);
   const [busy, setBusy] = useState<string>('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -85,6 +100,15 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
   }, [courseId, dirty]);
 
   useEffect(() => { load(); }, [courseId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Restored ticks can refer to chapters that changed meanwhile (outline regenerated, file removed): drop them.
+  useEffect(() => {
+    if (coverage.length === 0) return;
+    const all = new Set(coverage.map((c) => c.chapter_id));
+    const ready = new Set(coverage.filter((c) => c.ready).map((c) => c.chapter_id));
+    setUploadChapters((prev) => (prev.every((i) => all.has(i)) ? prev : prev.filter((i) => all.has(i))));
+    setGenChapters((prev) => (prev.every((i) => ready.has(i)) ? prev : prev.filter((i) => ready.has(i))));
+  }, [coverage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Reattach to AI mapping jobs: on mount (e.g. coming back from another tab) and every 2.5s while one is running.
   const refreshMapJobs = useCallback(async () => {
