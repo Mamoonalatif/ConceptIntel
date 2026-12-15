@@ -192,11 +192,38 @@ def segment_file(db: Session, file_id: int) -> List[FileChapterSegment]:
     for seg in segment_text(file.extracted_text, refs):
         row = next(r for r in rows if r.chapter_id == seg.chapter_id)
         row.start_char, row.end_char, row.method = seg.start_char, seg.end_char, seg.method
+    _reject_toc_segments(rows, len(file.extracted_text))
     db.commit()
     unresolved = [chapter_by_id[r.chapter_id].number for r in rows if r.method == "unresolved"]
     if unresolved:
         logger.warning("File %s: could not find the start of chapter(s) %s", file_id, unresolved)
     return rows
+
+
+MIN_REAL_CHAPTER_CHARS = 1500
+MIN_BOOK_CHARS = 100_000
+TOC_ZONE_FRACTION = 0.05
+
+
+def _reject_toc_segments(rows, text_len: int) -> None:
+    """A real chapter is pages long. In a whole-book PDF the table of contents lists every chapter title a few
+    hundred characters apart, so a heading match inside it yields a "chapter" of ~500 characters, and the last one
+    would swallow the rest of the book. Those matches are table-of-contents lines, not chapters: mark them
+    unresolved so nothing is generated from them (the teacher sees "start not found" instead of garbage)."""
+    found = sorted((r for r in rows if r.method == "heading" and r.start_char is not None), key=lambda r: r.start_char)
+    if len(found) < 2 or text_len < MIN_BOOK_CHARS:   # a short file is not a book with a table of contents
+        return
+    bad = {r.chapter_id for r in found if (r.end_char - r.start_char) < MIN_REAL_CHAPTER_CHARS}
+    if bad:
+        # The final match in a TOC run has no short neighbour after it - it runs to the end of the book - but it
+        # starts right where a rejected one ended, inside the front-matter zone.
+        for r in found:
+            if r.chapter_id not in bad and r.start_char < text_len * TOC_ZONE_FRACTION and any(
+                    x.chapter_id in bad and x.end_char == r.start_char for x in found):
+                bad.add(r.chapter_id)
+    for r in rows:
+        if r.chapter_id in bad:
+            r.method, r.start_char, r.end_char = "unresolved", None, None
 
 
 def get_file_segments(db: Session, file_id: int) -> List[FileChapterSegment]:
