@@ -24,7 +24,7 @@ if not is_configured:
     logger.info("Langfuse not configured (LANGFUSE_PUBLIC_KEY/SECRET_KEY unset) - AI call tracing disabled.")
 
 
-def trace_ai_call(name: str, as_type: str = "generation"):
+def trace_ai_call(name: str, as_type: str = "generation", capture_input: bool = True):
     """Decorator for any function that makes an LLM/embedding call. No-ops entirely
     if Langfuse isn't configured, so this is always safe to apply."""
     if not is_configured:
@@ -35,7 +35,8 @@ def trace_ai_call(name: str, as_type: str = "generation"):
     # Langfuse SDK v3 (OpenTelemetry). The v2 SDK used an ingestion endpoint Langfuse has removed
     # (HTTP 410), which silently dropped every trace - do not downgrade.
     from langfuse import observe
-    return observe(name=name, as_type=as_type)
+    # capture_input=False for functions whose arguments are raw image bytes (see _strip_images).
+    return observe(name=name, as_type=as_type, capture_input=capture_input)
 
 
 _client = None
@@ -46,8 +47,29 @@ def _lf_client():
     global _client
     if _client is None:
         from langfuse import Langfuse
-        _client = Langfuse(public_key=LANGFUSE_PUBLIC_KEY, secret_key=LANGFUSE_SECRET_KEY, host=LANGFUSE_HOST)
+        # timeout: the default 5s is too tight from Pakistan to the EU cloud and made exports fail.
+        _client = Langfuse(public_key=LANGFUSE_PUBLIC_KEY, secret_key=LANGFUSE_SECRET_KEY, host=LANGFUSE_HOST,
+                           timeout=20)
     return _client
+
+
+def _strip_images(messages):
+    """The messages as they should appear in a trace: image parts replaced by a short placeholder.
+
+    A captioning / handwriting call carries the whole picture as a base64 data URL. Langfuse would upload
+    every one of those to its media storage (S3, Ireland), which timed out from here, spammed Sentry, and
+    adds nothing a reader of the trace needs - the text prompt and the model's answer are what matter."""
+    if not isinstance(messages, list):
+        return messages
+    cleaned = []
+    for m in messages:
+        content = m.get("content") if isinstance(m, dict) else None
+        if isinstance(content, list):
+            parts = [{"type": "text", "text": "[image omitted from trace]"}
+                     if isinstance(p, dict) and p.get("type") == "image_url" else p for p in content]
+            m = {**m, "content": parts}
+        cleaned.append(m)
+    return cleaned
 
 
 def record_generation(model, messages, response, started_at, ended_at, error=None) -> None:
@@ -78,7 +100,7 @@ def record_generation(model, messages, response, started_at, ended_at, error=Non
             usage_details = {k: v for k, v in (("input", getattr(usage, "prompt_tokens", None)),
                                                ("output", getattr(usage, "completion_tokens", None))) if v is not None}
         gen = _lf_client().start_generation(
-            name="llm-call", model=model, input=messages,
+            name="llm-call", model=model, input=_strip_images(messages),
             output=output if error is None else None,
             usage_details=usage_details or None,
             metadata={"latency_ms": latency_ms},

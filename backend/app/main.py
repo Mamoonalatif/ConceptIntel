@@ -63,6 +63,9 @@ if settings.SENTRY_DSN:
         exc_info = hint.get("exc_info")
         if exc_info and exc_info[0].__name__ in ("ClientDisconnect", "ClientDisconnected", "CancelledError"):
             return None
+        # Telemetry that failed to ship is not an app bug: a slow link to Langfuse's cloud must not page us.
+        if (event.get("logger") or "").startswith(("opentelemetry", "langfuse")):
+            return None
         return event
 
     sentry_sdk.init(

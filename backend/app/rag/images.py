@@ -177,7 +177,7 @@ Describe it in 1-3 sentences, focused on the academic concept it illustrates \
 say so briefly."""
 
 
-@trace_ai_call("image-captioning")
+@trace_ai_call("image-captioning", capture_input=False)
 def caption_image(image_bytes: bytes, course_name: str) -> Optional[str]:
     """One vision-model call per image. Returns None (not an exception) on any
     failure or missing config - captioning is a nice-to-have, not required for the
@@ -247,7 +247,7 @@ def is_handwriting_vision_configured() -> bool:
     return bool(settings.GEMINI_DIRECT and model and "/" not in model and key and not key.startswith("your_"))
 
 
-@trace_ai_call("handwriting-transcription")
+@trace_ai_call("handwriting-transcription", capture_input=False)
 def transcribe_page_image(image_bytes: bytes) -> Optional[str]:
     """Reads one page image with a vision model. Returns None on any failure so callers fall back to
     EasyOCR - transcription improves quality but must never be the only way to read a file."""
