@@ -8,7 +8,7 @@ import { clearApiCache } from '../services/api';
  * actually matters most - e.g. an admin sees a new teacher request the moment they
  * switch back to this tab, not up to `intervalMs` later).
  */
-export function useAutoRefresh(fetchFn: () => void, intervalMs: number = 15000) {
+export function useAutoRefresh(fetchFn: () => void, intervalMs: number = 30000) {
   // Ref so the interval/listeners don't need to be torn down and recreated every
   // time the caller passes a fresh function reference on re-render.
   const fetchRef = useRef(fetchFn);
@@ -24,7 +24,9 @@ export function useAutoRefresh(fetchFn: () => void, intervalMs: number = 15000) 
       fetchRef.current();
     };
 
-    const interval = setInterval(refresh, intervalMs);
+    // A hidden tab is not looking at anything, so do not spend remote-database queries on it; the focus /
+    // visibility handlers below refresh the moment the user comes back.
+    const interval = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, intervalMs);
 
     // Refresh when the window is focused or the tab becomes visible again.
     const onFocus = () => refresh();

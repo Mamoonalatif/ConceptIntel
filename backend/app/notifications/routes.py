@@ -2,6 +2,7 @@
 # to the logged-in user's own notifications.
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.database.connection import get_db
 from app.database.models import Notification, User
@@ -30,22 +31,20 @@ def list_notifications(
     """Paginated, newest-first list of the current user's own notifications. Scoped
     strictly to current_user.id - there is no admin "view any user's notifications"
     path, these are private by design."""
-    base_query = db.query(Notification).filter(Notification.user_id == current_user.id)
-    if unread_only:
-        base_query = base_query.filter(Notification.is_read == False)  # noqa: E712
+    # Both counts in ONE statement (this used to be two separate COUNT queries plus the page query - three
+    # round trips to a remote database on every poll), and no page query at all when there is nothing to show.
+    total_all, unread_count = db.query(
+        func.count(Notification.id),
+        func.count(Notification.id).filter(Notification.is_read == False),  # noqa: E712
+    ).filter(Notification.user_id == current_user.id).one()
+    total = unread_count if unread_only else total_all
+    if total == 0 or offset >= total:
+        return NotificationListResponse(items=[], unread_count=unread_count, total=total)
 
-    total = base_query.count()
-    unread_count = (
-        db.query(Notification)
-        .filter(Notification.user_id == current_user.id, Notification.is_read == False)  # noqa: E712
-        .count()
-    )
-    items = (
-        base_query.order_by(Notification.created_at.desc())
-        .offset(offset)
-        .limit(limit)
-        .all()
-    )
+    items_query = db.query(Notification).filter(Notification.user_id == current_user.id)
+    if unread_only:
+        items_query = items_query.filter(Notification.is_read == False)  # noqa: E712
+    items = items_query.order_by(Notification.created_at.desc()).offset(offset).limit(limit).all()
     return NotificationListResponse(items=items, unread_count=unread_count, total=total)
 
 

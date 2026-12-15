@@ -6,10 +6,12 @@
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks, status
+from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
 from app.database.models import UploadedFile, Course, User
+from app.database.models import ContentChunk, FileChapterSegment, OutlineChapter, CourseSchedule
 from app.upload.schemas import UploadedFileResponse
 from app.upload.services import delete_stored_file
 from app.auth.routes import get_current_teacher
@@ -126,10 +128,14 @@ def upload_file(
 @router.delete("/{id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_file(
     id: int,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_teacher: User = Depends(get_current_teacher)
 ):
     """Delete document and metadata."""
+    # Kept fast on purpose: the database is remote, so the old version (ORM cascade = load every embedding chunk,
+    # then delete them one by one, THEN wait on the storage API) took ~67s for 400 chunks. Now the dependent rows
+    # go in a few set-based statements and the stored blob is removed after the response is sent.
     file_record = db.query(UploadedFile).filter(UploadedFile.id == id).first()
     if not file_record:
         raise HTTPException(
@@ -143,10 +149,18 @@ def delete_file(
             detail="You do not have permission to delete this file."
         )
 
-    delete_stored_file(file_record.file_url)
-
-    db.delete(file_record)
+    stored_ref = file_record.file_url
+    # Rows that point at this file: chunks and chapter assignments belong to it (removed); outline chapters and
+    # schedules only record it as their source (kept, source cleared). Without this a file that had been assigned
+    # to a chapter failed on a foreign key.
+    db.execute(delete(ContentChunk).where(ContentChunk.file_id == id))
+    db.execute(delete(FileChapterSegment).where(FileChapterSegment.file_id == id))
+    db.execute(update(OutlineChapter).where(OutlineChapter.source_file_id == id).values(source_file_id=None))
+    db.execute(update(CourseSchedule).where(CourseSchedule.source_file_id == id).values(source_file_id=None))
+    db.execute(delete(UploadedFile).where(UploadedFile.id == id))
     db.commit()
+    # Best-effort and off the request path (delete_stored_file already swallows storage errors).
+    background_tasks.add_task(delete_stored_file, stored_ref)
     return None
 
 

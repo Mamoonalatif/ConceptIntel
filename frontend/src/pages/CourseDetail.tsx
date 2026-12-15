@@ -277,13 +277,16 @@ const CourseDetail: React.FC = () => {
     setError('');
     setSuccess('');
     try {
-      await uploadService.uploadFile(idNum, selectedFile, uploadKind, undefined, shareOnUpload && uploadKind === 'material');
+      const added: UploadedFile = await uploadService.uploadFile(idNum, selectedFile, uploadKind, undefined, shareOnUpload && uploadKind === 'material');
+      // Add just this file to the list. The page is not reloaded: its processing status is kept fresh by the
+      // background refresh that is already running.
+      if (added?.id) setFiles((prev) => [added, ...prev.filter((f) => f.id !== added.id)]);
       setSuccess(
         uploadKind === 'outline'
           ? `"${selectedFile.name}" uploaded as the course outline. It won't be indexed for search - it's used to scope concept extraction.`
           : `"${selectedFile.name}" uploaded as course material. AI processing started.`
       );
-      fetchData();
+      if (!added?.id) fetchData(true);
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not upload this file.'));
     } finally {
@@ -299,9 +302,10 @@ const CourseDetail: React.FC = () => {
     setError('');
     setSuccess('');
     try {
-      await uploadService.replaceFile(fileId, selectedFile);
+      const replaced: UploadedFile = await uploadService.replaceFile(fileId, selectedFile);
+      if (replaced?.id) setFiles((prev) => prev.map((f) => (f.id === replaced.id ? replaced : f)));
       setSuccess(`"${selectedFile.name}" uploaded successfully, replacing the old file. AI processing started.`);
-      fetchData();
+      if (!replaced?.id) fetchData(true);
     } catch (err: any) {
       setError(apiErrorMessage(err, 'Failed to replace file'));
     } finally {
@@ -315,7 +319,7 @@ const CourseDetail: React.FC = () => {
     try {
       await uploadService.deleteFile(fileId);
       setSuccess('Document deleted successfully.');
-      setFiles(files.filter(f => f.id !== fileId));
+      setFiles((prev) => prev.filter((f) => f.id !== fileId));
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not delete this document.'));
     }
@@ -326,7 +330,7 @@ const CourseDetail: React.FC = () => {
     try {
       await uploadService.reprocessFile(fileId);
       setSuccess('Re-triggered text extraction & concept mining.');
-      fetchData();
+      fetchData(true);
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not restart processing for this file.'));
     }
@@ -922,8 +926,9 @@ const CourseDetail: React.FC = () => {
                                   <button
                                     onClick={async () => {
                                       try {
-                                        await uploadService.setFileVisibility(file.id, !file.visible_to_students);
-                                        fetchData();
+                                        const next = !file.visible_to_students;
+                                        await uploadService.setFileVisibility(file.id, next);
+                                        setFiles((prev) => prev.map((f) => (f.id === file.id ? { ...f, visible_to_students: next } : f)));
                                       } catch (err) {
                                         setError(apiErrorMessage(err, 'Could not change visibility.'));
                                       }

@@ -386,18 +386,44 @@ def _keep_db_pool_warm():
     change - it is exactly when a developer re-tests) paid the full reconnect
     cost on their real request instead of on this background thread. Pinging
     once immediately, before entering the wait loop, closes that window."""
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-    except Exception as e:
-        logger.warning(f"Initial DB keep-alive ping failed: {e}")
+    _warm_db_connections()
     while True:
         time.sleep(40)
+        _warm_db_connections()
+
+
+# How many pooled connections to keep warm. A page fires several requests at once (course details, files,
+# roster, jobs...), and each needs its OWN connection: warming a single one left every other request paying a
+# fresh ~2.5s connect to the remote database.
+DB_WARM_CONNECTIONS = int(os.getenv("DB_WARM_CONNECTIONS", "6"))
+
+
+def _warm_db_connections(n: int = DB_WARM_CONNECTIONS) -> None:
+    """Open and ping n connections at the same time (holding them together so the pool really creates n,
+    instead of reusing one), then hand them back. Also refreshes any that pool_recycle expired, here in the
+    background rather than inside a user's request."""
+    barrier = threading.Barrier(n, timeout=20)
+
+    def one() -> None:
         try:
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
+                try:
+                    barrier.wait()
+                except threading.BrokenBarrierError:
+                    pass
         except Exception as e:
             logger.warning(f"DB keep-alive ping failed: {e}")
+            try:
+                barrier.abort()
+            except Exception:
+                pass
+
+    threads = [threading.Thread(target=one, daemon=True) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
 
 
 @app.on_event("startup")
