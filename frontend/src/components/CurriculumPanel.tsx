@@ -64,6 +64,19 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted }) => 
 
   useEffect(() => { load(); }, [courseId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // While any chapter's file is still being processed, re-check every 5s so the list updates by itself when the
+  // processing finishes (it used to say "updates when it finishes" and then never did until a manual refresh).
+  // Only the coverage is re-read, and only while something is actually pending.
+  const stillProcessing = coverage.some((c) => c.files.some((f) => f.file_status !== 'Completed' && f.file_status !== 'Failed'));
+  useEffect(() => {
+    if (!stillProcessing) return;
+    const timer = setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
+      try { setCoverage((await curriculumService.getCoverage(courseId)).chapters); } catch { /* next tick retries */ }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [stillProcessing, courseId]);
+
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key); setError(''); setNotice('');
     try { await fn(); } catch (err) { setError(apiErrorMessage(err, 'That did not work.')); } finally { setBusy(''); }
