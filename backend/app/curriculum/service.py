@@ -165,10 +165,17 @@ def declare_file_chapters(
     return get_file_segments(db, file.id)
 
 
+SEGMENTING: set = set()   # file ids whose chapter finding is running right now (so it is never started twice)
+
+
 def segment_file_in_background(file_id: int) -> None:
     """Finds the chapter starts for a file from a background task, with its own database session. A failure
-    leaves the segments "pending" (shown as such in the coverage view) instead of failing anything."""
+    leaves the segments "pending" (shown as such in the coverage view) instead of failing anything. Anything left
+    "pending" (e.g. the server restarted mid-way) is picked up again by the next coverage request."""
     from app.database.connection import SessionLocal
+    if file_id in SEGMENTING:
+        return
+    SEGMENTING.add(file_id)
     db = SessionLocal()
     try:
         segment_file(db, file_id)
@@ -177,6 +184,60 @@ def segment_file_in_background(file_id: int) -> None:
         db.rollback()
     finally:
         db.close()
+        SEGMENTING.discard(file_id)
+
+
+# ── AI chapter mapping as a background job ─────────────────────────────────────
+# The AI step takes ~15s, so it runs as a job the page can leave and come back to (switching tabs must not lose
+# it). Jobs live in this process's memory: a server restart drops them and the teacher simply runs it again.
+MAP_JOBS: Dict[int, Dict[str, Any]] = {}
+MAP_JOB_TTL_SECONDS = 2 * 60 * 60
+
+
+def _prune_map_jobs() -> None:
+    import time
+    cutoff = time.time() - MAP_JOB_TTL_SECONDS
+    for fid in [f for f, j in MAP_JOBS.items() if j["status"] != "running" and j["updated"] < cutoff]:
+        MAP_JOBS.pop(fid, None)
+
+
+def start_map_job(file: UploadedFile, catalog_id: int) -> Dict[str, Any]:
+    """Marks a mapping job as running and returns it. The caller queues run_map_job. If one is already running
+    for this file it is returned unchanged (a double click must not start a second AI call)."""
+    import time
+    _prune_map_jobs()
+    _file_for_mapping(file)   # refuses a file that is not ready, before any job exists
+    job = MAP_JOBS.get(file.id)
+    if job and job["status"] == "running":
+        return job
+    job = {"status": "running", "result": None, "error": None, "course_id": file.course_id, "started": time.time(),
+           "updated": time.time(), "catalog_id": catalog_id}
+    MAP_JOBS[file.id] = job
+    return job
+
+
+def run_map_job(file_id: int) -> None:
+    import time
+    from app.database.connection import SessionLocal
+    job = MAP_JOBS.get(file_id)
+    if not job:
+        return
+    db = SessionLocal()
+    try:
+        file = db.query(UploadedFile).filter(UploadedFile.id == file_id).first()
+        job["result"] = propose_book_mapping(db, file, job["catalog_id"])
+        job["status"] = "done"
+    except Exception as e:
+        logger.exception("Chapter mapping job failed for file %s", file_id)
+        job["status"], job["error"] = "error", getattr(e, "detail", None) or "The AI could not map this book. Try again."
+    finally:
+        job["updated"] = time.time()
+        db.close()
+
+
+def map_jobs_for_course(course_id: int) -> Dict[int, Dict[str, Any]]:
+    return {fid: {"status": j["status"], "result": j["result"], "error": j["error"]}
+            for fid, j in MAP_JOBS.items() if j["course_id"] == course_id}
 
 
 def segment_file(db: Session, file_id: int) -> List[FileChapterSegment]:
@@ -280,6 +341,7 @@ def confirm_book_mapping(db: Session, file: UploadedFile, catalog_id: int,
                                            start_char=start, end_char=end))
     db.add_all(rows)
     db.commit()
+    MAP_JOBS.pop(file.id, None)   # the proposal has been acted on
     return get_file_segments(db, file.id)
 
 

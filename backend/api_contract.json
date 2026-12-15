@@ -18392,8 +18392,51 @@
    }
   },
   "/api/curriculum/files/{file_id}/chapter-map": {
+   "delete": {
+    "operationId": "dismiss_chapter_map_api_curriculum_files__file_id__chapter_map_delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "file_id",
+      "required": true,
+      "schema": {
+       "title": "File Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Dismiss Chapter Map",
+    "tags": [
+     "Curriculum"
+    ]
+   },
    "post": {
-    "description": "Whole-book PDFs: finds the book's own chapters and suggests which one matches each outline chapter. Saves\nnothing - the teacher confirms or corrects it first.",
+    "description": "Whole-book PDFs: starts a background job that finds the book's own chapters and suggests which one matches\neach outline chapter. Saves nothing - read the result from GET /{course_id}/chapter-maps, then confirm.",
     "operationId": "propose_chapter_map_api_curriculum_files__file_id__chapter_map_post",
     "parameters": [
      {
@@ -18543,6 +18586,52 @@
      }
     ],
     "summary": "Declare Chapters",
+    "tags": [
+     "Curriculum"
+    ]
+   }
+  },
+  "/api/curriculum/{course_id}/chapter-maps": {
+   "get": {
+    "description": "Every AI mapping job of this course (running / done / error) - the page reattaches to these after the\nteacher switches tabs.",
+    "operationId": "get_chapter_map_jobs_api_curriculum__course_id__chapter_maps_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Get Chapter Map Jobs",
     "tags": [
      "Curriculum"
     ]

@@ -156,14 +156,41 @@ class ConfirmMappingIn(BaseModel):
 
 # UI→API: CurriculumPanel.tsx · "Find chapters with AI" button (handleProposeMap) → curriculumService.proposeBookMapping
 @router.post("/files/{file_id}/chapter-map")
-def propose_chapter_map(file_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
-    """Whole-book PDFs: finds the book's own chapters and suggests which one matches each outline chapter. Saves
-    nothing - the teacher confirms or corrects it first."""
+def propose_chapter_map(file_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db),
+                        teacher: User = Depends(get_current_teacher)):
+    """Whole-book PDFs: starts a background job that finds the book's own chapters and suggests which one matches
+    each outline chapter. Saves nothing - read the result from GET /{course_id}/chapter-maps, then confirm."""
     file = db.query(UploadedFile).filter(UploadedFile.id == file_id).first()
     if not file:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found.")
     course = _teacher_course(db, file.course_id, teacher)
-    return service.propose_book_mapping(db, file, _catalog_id(course))
+    already = file.id in service.MAP_JOBS and service.MAP_JOBS[file.id]["status"] == "running"
+    service.start_map_job(file, _catalog_id(course))
+    if not already:
+        background_tasks.add_task(service.run_map_job, file.id)
+    return {"file_id": file.id, "status": "running"}
+
+
+# UI→API: CurriculumPanel.tsx · mount + poll while a mapping runs → curriculumService.getMapJobs
+@router.get("/{course_id}/chapter-maps")
+def get_chapter_map_jobs(course_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
+    """Every AI mapping job of this course (running / done / error) - the page reattaches to these after the
+    teacher switches tabs."""
+    _teacher_course(db, course_id, teacher)
+    return {"jobs": {str(fid): j for fid, j in service.map_jobs_for_course(course_id).items()}}
+
+
+# UI→API: CurriculumPanel.tsx · "Cancel" button (handleCancelMap) → curriculumService.dismissMapJob
+@router.delete("/files/{file_id}/chapter-map")
+def dismiss_chapter_map(file_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
+    file = db.query(UploadedFile).filter(UploadedFile.id == file_id).first()
+    if not file:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found.")
+    _teacher_course(db, file.course_id, teacher)
+    job = service.MAP_JOBS.get(file.id)
+    if job and job["status"] != "running":
+        service.MAP_JOBS.pop(file.id, None)
+    return {"ok": True}
 
 
 # UI→API: CurriculumPanel.tsx · "Confirm mapping" button (handleConfirmMap) → curriculumService.confirmBookMapping
@@ -195,10 +222,18 @@ def _segment_json(r) -> dict:
 # UI→API: CurriculumPanel.tsx · "Approve structure" button (handleApprove) → curriculumService.getCoverage
 # UI→API: CurriculumPanel.tsx · "Refresh" button (load) → curriculumService.getCoverage
 @router.get("/{course_id}/coverage")
-def get_coverage(course_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
+def get_coverage(course_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db),
+                 teacher: User = Depends(get_current_teacher)):
     """Per chapter: uploaded files, whether the chapter was located, and whether it is `ready`."""
     course = _teacher_course(db, course_id, teacher)
-    return {"chapters": service.chapter_coverage(db, course_id, _catalog_id(course))}
+    chapters = service.chapter_coverage(db, course_id, _catalog_id(course))
+    # A finished file whose chapters are still "pending" lost its background task (e.g. the server restarted while it
+    # ran). Restart it here so the page does not wait forever; a no-op when it is already running.
+    stuck = {f["file_id"] for c in chapters for f in c["files"]
+             if f["method"] == "pending" and f["file_status"] == "Completed"}
+    for fid in stuck - service.SEGMENTING:
+        background_tasks.add_task(service.segment_file_in_background, fid)
+    return {"chapters": chapters}
 
 
 # UI→API: CurriculumPanel.tsx · "Generate concepts for" button (handleGenerate) → curriculumService.generate

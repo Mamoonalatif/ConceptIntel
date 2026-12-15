@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import {
   curriculumService, uploadService,
-  type OutlineState, type ChapterCoverage, type BookMapProposal,
+  type OutlineState, type ChapterCoverage, type BookMapProposal, type MapJob,
 } from '../services/api';
 import { apiErrorMessage } from '../lib/apiError';
 
@@ -58,8 +58,15 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
   const [notice, setNotice] = useState('');
   const [existingFileId, setExistingFileId] = useState<number | ''>('');
   // AI chapter mapping for a whole-book PDF: the proposal the teacher is reviewing, and their edits to it.
-  const [mapProposal, setMapProposal] = useState<BookMapProposal | null>(null);
+  // The AI mapping runs as a job on the server, so it survives leaving this tab; the panel re-reads the jobs on mount.
+  const [mapJobs, setMapJobs] = useState<Record<string, MapJob>>({});
   const [mapEdits, setMapEdits] = useState<Record<number, number[]>>({});
+  const [editsFor, setEditsFor] = useState<number | null>(null);
+  const mapJob: MapJob | undefined = existingFileId !== '' ? mapJobs[String(existingFileId)] : undefined;
+  const mapProposal: BookMapProposal | null = mapJob?.status === 'done' ? mapJob.result : null;
+  const mapRunning = mapJob?.status === 'running';
+  const fileKey = `curriculum-file:${courseId}`;
+  const editsKey = (fid: number) => `curriculum-map-edits:${courseId}:${fid}`;
 
   const load = useCallback(async () => {
     try {
@@ -78,6 +85,43 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
   }, [courseId, dirty]);
 
   useEffect(() => { load(); }, [courseId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Reattach to AI mapping jobs: on mount (e.g. coming back from another tab) and every 2.5s while one is running.
+  const refreshMapJobs = useCallback(async () => {
+    try { setMapJobs(await curriculumService.getMapJobs(courseId)); } catch { /* next tick retries */ }
+  }, [courseId]);
+  useEffect(() => { refreshMapJobs(); }, [refreshMapJobs]);
+  const anyMapRunning = Object.values(mapJobs).some((j) => j.status === 'running');
+  useEffect(() => {
+    if (!anyMapRunning) return;
+    const t = setInterval(() => { if (document.visibilityState === 'visible') refreshMapJobs(); }, 2500);
+    return () => clearInterval(t);
+  }, [anyMapRunning, refreshMapJobs]);
+
+  // Remember which file was chosen, and re-select the file a job belongs to when coming back.
+  useEffect(() => {
+    if (existingFileId !== '') return;
+    const jobFile = Object.keys(mapJobs)[0];
+    const saved = sessionStorage.getItem(fileKey);
+    if (jobFile) setExistingFileId(Number(jobFile));
+    else if (saved) setExistingFileId(Number(saved));
+  }, [mapJobs, existingFileId, fileKey]);
+  useEffect(() => { if (existingFileId !== '') sessionStorage.setItem(fileKey, String(existingFileId)); }, [existingFileId, fileKey]);
+
+  // The teacher's edits to a proposal survive switching tabs too (kept per file for this browser session).
+  useEffect(() => {
+    if (!mapProposal || existingFileId === '' || editsFor === existingFileId) return;
+    let initial: Record<number, number[]> = Object.fromEntries(mapProposal.mapping.map((m) => [m.chapter_id, m.book_chapters]));
+    try {
+      const saved = sessionStorage.getItem(editsKey(existingFileId));
+      if (saved) initial = { ...initial, ...JSON.parse(saved) };
+    } catch { /* ignore a corrupt saved value */ }
+    setMapEdits(initial);
+    setEditsFor(existingFileId);
+  }, [mapProposal, existingFileId, editsFor]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (existingFileId !== '' && editsFor === existingFileId) sessionStorage.setItem(editsKey(existingFileId), JSON.stringify(mapEdits));
+  }, [mapEdits, editsFor, existingFileId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // While any chapter's file is still being processed, re-check every 5s so the list updates by itself when the
   // processing finishes (it used to say "updates when it finishes" and then never did until a manual refresh).
@@ -139,27 +183,49 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
     await curriculumService.declareChapters(existingFileId, uploadChapters, wholeChapter);
     setNotice(`"${f?.filename ?? 'File'}" assigned to ${uploadChapters.length} chapter(s).`);
     setUploadChapters([]);
+    sessionStorage.removeItem(fileKey);
     setExistingFileId('');
-    await load();
+    const ready = await refreshCoverageAndTickReady();
+    if (ready > 0) setNotice(`"${f?.filename ?? 'File'}" assigned. ${ready} chapter(s) are ready and ticked in step 3.`);
   });
 
-  const handleProposeMap = () => run('map', async () => {
+  const handleProposeMap = async () => {
     if (existingFileId === '') return;
-    const p = await curriculumService.proposeBookMapping(existingFileId);
-    setMapProposal(p);
-    setMapEdits(Object.fromEntries(p.mapping.map((m) => [m.chapter_id, m.book_chapters])));
-    if (p.book_chapters.length === 0) {
-      setNotice('No chapter headings were found in this file, so it cannot be split by chapter. Upload per-chapter files instead.');
-    }
-  });
+    setError(''); setNotice('');
+    sessionStorage.removeItem(editsKey(existingFileId));
+    setEditsFor(null);
+    try {
+      await curriculumService.startBookMapping(existingFileId);
+      setNotice('The AI is reading the book in the background. You can open other tabs; the result will be here when you come back.');
+      await refreshMapJobs();
+    } catch (err) { setError(apiErrorMessage(err, 'Could not start the chapter mapping.')); }
+  };
+
+  const handleCancelMap = async () => {
+    if (existingFileId === '') return;
+    try { await curriculumService.dismissMapJob(existingFileId); } catch { /* it is gone either way */ }
+    sessionStorage.removeItem(editsKey(existingFileId));
+    setEditsFor(null);
+    await refreshMapJobs();
+  };
+
+  // After chapters become ready, tick them all so "Generate concepts" is enabled right away.
+  const refreshCoverageAndTickReady = async () => {
+    const cov = (await curriculumService.getCoverage(courseId)).chapters;
+    setCoverage(cov);
+    setGenChapters(cov.filter((c) => c.ready).map((c) => c.chapter_id));
+    return cov.filter((c) => c.ready).length;
+  };
 
   const handleConfirmMap = () => run('confirmMap', async () => {
     if (existingFileId === '' || !mapProposal) return;
     await curriculumService.confirmBookMapping(
       existingFileId, mapProposal.mapping.map((m) => ({ chapter_id: m.chapter_id, book_chapters: (mapEdits[m.chapter_id] ?? []).filter((n) => n > 0) })));
-    setMapProposal(null);
-    setNotice('Chapter mapping saved. Chapters matched to a book chapter are ready for concept generation.');
-    await load();
+    sessionStorage.removeItem(editsKey(existingFileId));
+    setEditsFor(null);
+    await refreshMapJobs();
+    const ready = await refreshCoverageAndTickReady();
+    setNotice(`Chapter mapping saved. ${ready} chapter(s) are ready and ticked in step 3 - press "Generate concepts" there.`);
   });
 
   const handleGenerate = () => run('generate', async () => {
@@ -304,7 +370,7 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
             <span className="text-xs font-semibold text-text-secondary">Or use a file you already uploaded:</span>
             <select
               value={existingFileId}
-              onChange={(e) => { setExistingFileId(e.target.value ? Number(e.target.value) : ''); setMapProposal(null); }}
+              onChange={(e) => { setExistingFileId(e.target.value ? Number(e.target.value) : ''); setEditsFor(null); }}
               disabled={!!busy}
               className="min-w-[14rem] max-w-full flex-1 px-2.5 py-1.5 text-xs border border-border rounded-lg bg-surface"
               aria-label="Existing uploaded file"
@@ -337,11 +403,20 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
                 Is this a whole book whose chapters are numbered differently from your outline? Let the AI find the book's
                 chapters and suggest which one matches each of yours. You check the result before anything is used.
               </p>
-              <button type="button" onClick={handleProposeMap} disabled={!!busy} className="btn-ghost text-xs px-3 py-1.5">
-                {busy === 'map' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                {busy === 'map' ? 'Reading the book...' : 'Find chapters with AI'}
+              <button type="button" onClick={handleProposeMap} disabled={!!busy || mapRunning} className="btn-ghost text-xs px-3 py-1.5">
+                {mapRunning ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                {mapRunning ? 'Reading the book...' : mapProposal ? 'Run again' : 'Find chapters with AI'}
               </button>
             </div>
+            {mapRunning && (
+              <p className="text-[12px] text-primary">Working in the background - you can switch tabs and come back.</p>
+            )}
+            {mapJob?.status === 'error' && <p className="text-[12px] text-red-600">{mapJob.error}</p>}
+            {mapProposal && mapProposal.book_chapters.length === 0 && (
+              <p className="text-[12px] text-amber-600">
+                No chapter headings were found in this file, so it cannot be split by chapter. Upload per-chapter files instead.
+              </p>
+            )}
 
             {mapProposal && mapProposal.book_chapters.length > 0 && (
               <div className="space-y-2">
@@ -390,7 +465,7 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
                     {busy === 'confirmMap' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
                     Confirm mapping
                   </button>
-                  <button type="button" onClick={() => setMapProposal(null)} disabled={!!busy} className="btn-ghost text-xs px-3 py-1.5">Cancel</button>
+                  <button type="button" onClick={handleCancelMap} disabled={!!busy} className="btn-ghost text-xs px-3 py-1.5">Cancel</button>
                 </div>
               </div>
             )}
@@ -417,7 +492,7 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
                     {!f.complete && <span className="text-amber-600">· not marked as the whole chapter</span>}
                     {f.file_status !== 'Completed' && <span className="text-amber-600">· {f.file_status}</span>}
                     {f.method === 'unresolved' && (
-                      <span className="text-red-600">· the chapter heading wasn't found; check the chapter choice or re-upload</span>
+                      <span className="text-red-600">· the chapter's start wasn't found - use "Find chapters with AI" in step 2, or upload that chapter separately</span>
                     )}
                   </div>
                 ))}
@@ -426,10 +501,25 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
             </label>
           ))}
         </div>
-        <button onClick={handleGenerate} disabled={genChapters.length === 0 || !!busy} className="btn-primary text-xs px-3 py-1.5 disabled:opacity-50">
-          {busy === 'generate' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-          Generate concepts for {genChapters.length || 'selected'} chapter(s)
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button onClick={handleGenerate} disabled={genChapters.length === 0 || !!busy} className="btn-primary text-xs px-3 py-1.5 disabled:opacity-50">
+            {busy === 'generate' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            Generate concepts for {genChapters.length || 'selected'} chapter(s)
+          </button>
+          {coverage.some((c) => c.ready) && (
+            <button type="button" className="btn-ghost text-xs px-3 py-1.5" disabled={!!busy}
+              onClick={() => setGenChapters(coverage.filter((c) => c.ready).map((c) => c.chapter_id))}>
+              Select all ready ({coverage.filter((c) => c.ready).length})
+            </button>
+          )}
+          {genChapters.length === 0 && (
+            <span className="text-[12px] text-text-muted">
+              {coverage.some((c) => c.ready)
+                ? 'Tick the chapter(s) above (or "Select all ready") to enable this button.'
+                : 'No chapter is ready yet - assign a file to chapters in step 2 first.'}
+            </span>
+          )}
+        </div>
       </section>
     </div>
   );

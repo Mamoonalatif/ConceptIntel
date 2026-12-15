@@ -46,6 +46,8 @@ export interface HierarchyChapter {
   topics: Array<{ name: string; extra?: boolean; concepts: HierarchyConcept[] }>;
 }
 
+export interface MapJob { status: 'running' | 'done' | 'error'; result: BookMapProposal | null; error: string | null }
+
 export interface BookMapProposal {
   book_chapters: { number: number; title: string; start_char: number; chars: number }[];
   mapping: { chapter_id: number; number: number; title: string; book_chapters: number[] }[];
@@ -74,10 +76,18 @@ export const curriculumService = {
     const res = await api.post(`/curriculum/files/${fileId}/chapters`, { chapter_ids: chapterIds, complete });
     return res.data;
   },
-  // Whole-book PDFs: the book's own chapters + the AI's suggested match for each outline chapter (nothing saved).
-  proposeBookMapping: async (fileId: number): Promise<BookMapProposal> => {
-    const res = await api.post(`/curriculum/files/${fileId}/chapter-map`, {}, { timeout: 90000 });
+  // Whole-book PDFs: starts the AI mapping as a background job on the server (it keeps running if the page is left).
+  startBookMapping: async (fileId: number): Promise<{ file_id: number; status: string }> => {
+    const res = await api.post(`/curriculum/files/${fileId}/chapter-map`, {});
     return res.data;
+  },
+  // Every mapping job of the course: running / done (with the proposal) / error. Read on page load and while polling.
+  getMapJobs: async (courseId: number): Promise<Record<string, MapJob>> => {
+    const res = await api.get(`/curriculum/${courseId}/chapter-maps`);
+    return res.data.jobs;
+  },
+  dismissMapJob: async (fileId: number) => {
+    await api.delete(`/curriculum/files/${fileId}/chapter-map`);
   },
   // Saves the teacher's confirmed mapping: one entry per outline chapter, book_chapters [] = "not in this book".
   confirmBookMapping: async (fileId: number, mapping: { chapter_id: number; book_chapters: number[] }[]) => {
