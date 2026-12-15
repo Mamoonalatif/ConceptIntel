@@ -115,9 +115,24 @@ class Neo4jConnectionMixin:
             logger.warning("Neo4j not connected. Mocking query execution.")
             return []
         try:
-            with self.get_session() as session:
-                result = session.run(query_str, parameters or {})
-                rows = [record.data() for record in result]
+            try:
+                with self.get_session() as session:
+                    result = session.run(query_str, parameters or {})
+                    rows = [record.data() for record in result]
+            except Exception as first:
+                # Aura sometimes fails one routing lookup ("Unable to retrieve routing information") or hands out a
+                # connection that went idle, and the very next attempt works. Retry once on a fresh connection
+                # before giving up, for reads only (a write could already have been applied).
+                if _WRITE_CYPHER.search(query_str) or type(first).__name__ not in ("ServiceUnavailable", "SessionExpired"):
+                    raise
+                logger.warning("Neo4j %s on first try - reconnecting and retrying once.", type(first).__name__)
+                self.driver = None
+                self._connect()
+                if not self.driver:
+                    raise
+                with self.get_session() as session:
+                    result = session.run(query_str, parameters or {})
+                    rows = [record.data() for record in result]
             if _WRITE_CYPHER.search(query_str):
                 # Any write makes the cached whole-graph reads stale - drop them all (see catalog_reads).
                 GRAPH_CACHE.clear()

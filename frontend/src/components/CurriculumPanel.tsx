@@ -78,7 +78,9 @@ export const CurriculumPanel: React.FC<Props> = ({ courseId, onJobStarted, files
   // While any chapter's file is still being processed, re-check every 5s so the list updates by itself when the
   // processing finishes (it used to say "updates when it finishes" and then never did until a manual refresh).
   // Only the coverage is re-read, and only while something is actually pending.
-  const stillProcessing = coverage.some((c) => c.files.some((f) => f.file_status !== 'Completed' && f.file_status !== 'Failed'));
+  // ... or while chapter finding is still running in the background (segments are 'pending' on a finished file).
+  const stillProcessing = coverage.some((c) => c.files.some((f) =>
+    (f.file_status !== 'Completed' && f.file_status !== 'Failed') || f.method === 'pending'));
   useEffect(() => {
     if (!stillProcessing) return;
     const timer = setInterval(async () => {

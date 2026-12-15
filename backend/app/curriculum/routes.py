@@ -135,15 +135,17 @@ def approve_outline(course_id: int, db: Session = Depends(get_db), teacher: User
 
 
 @router.post("/files/{file_id}/chapters")
-def declare_chapters(file_id: int, body: DeclareChaptersIn, db: Session = Depends(get_db),
-                     teacher: User = Depends(get_current_teacher)):
+def declare_chapters(file_id: int, body: DeclareChaptersIn, background_tasks: BackgroundTasks,
+                     db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
     """Step 3: say which chapters an uploaded file covers. One chapter = the file is that
     chapter; several = the file is scanned for where each one starts."""
     file = db.query(UploadedFile).filter(UploadedFile.id == file_id).first()
     if not file:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found.")
     course = _teacher_course(db, file.course_id, teacher)
-    rows = service.declare_file_chapters(db, file, _catalog_id(course), body.chapter_ids, body.complete)
+    rows = service.declare_file_chapters(db, file, _catalog_id(course), body.chapter_ids, body.complete, segment=False)
+    if file.status == "Completed" and file.extracted_text:
+        background_tasks.add_task(service.segment_file_in_background, file.id)
     return {"file_id": file.id, "segments": [_segment_json(r) for r in rows]}
 
 

@@ -145,6 +145,7 @@ def check_chapter_ids(db: Session, catalog_id: int, chapter_ids: List[int]) -> L
 
 def declare_file_chapters(
     db: Session, file: UploadedFile, catalog_id: int, chapter_ids: List[int], complete: bool = True,
+    segment: bool = True,
 ) -> List[FileChapterSegment]:
     """Records which outline chapters `file` covers. `complete` is the teacher's
     confirmation that the file holds the WHOLE of each declared chapter; only complete
@@ -157,9 +158,25 @@ def declare_file_chapters(
     rows = [FileChapterSegment(file_id=file.id, chapter_id=i, method="pending", complete=complete) for i in ids]
     db.add_all(rows)
     db.commit()
-    if file.status == "Completed" and file.extracted_text:
+    # `segment=False` lets a web request return at once and find the chapters afterwards (see
+    # segment_file_in_background): scanning a whole book is far too slow to do inside the click.
+    if segment and file.status == "Completed" and file.extracted_text:
         segment_file(db, file.id)
     return get_file_segments(db, file.id)
+
+
+def segment_file_in_background(file_id: int) -> None:
+    """Finds the chapter starts for a file from a background task, with its own database session. A failure
+    leaves the segments "pending" (shown as such in the coverage view) instead of failing anything."""
+    from app.database.connection import SessionLocal
+    db = SessionLocal()
+    try:
+        segment_file(db, file_id)
+    except Exception:
+        logger.exception("Background chapter segmentation failed for file %s", file_id)
+        db.rollback()
+    finally:
+        db.close()
 
 
 def segment_file(db: Session, file_id: int) -> List[FileChapterSegment]:

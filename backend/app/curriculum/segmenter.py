@@ -23,6 +23,7 @@ Rules, in the order they matter:
 """
 import difflib
 import re
+from functools import lru_cache
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
@@ -53,6 +54,7 @@ class Segment:
     method: str  # "whole_file" | "heading" | "unresolved"
 
 
+@lru_cache(maxsize=4096)
 def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", _NON_WORD.sub(" ", (s or "").lower())).strip()
 
@@ -63,7 +65,16 @@ def _title_matches(rest: str, title: str) -> bool:
         return False
     if a == b:
         return True
-    return difflib.SequenceMatcher(None, a, b).ratio() >= _TITLE_MATCH_RATIO and len(a) <= len(b) + 25
+    # Same answer as the plain `ratio() >= threshold and len(a) <= len(b) + 25`, but the cheap checks come first.
+    # A 2.3M-character book has ~50k lines, each compared with every chapter title; running the full fuzzy
+    # comparison on every pair took ~49s, which is longer than the request is allowed to take. quick_ratio() and
+    # real_quick_ratio() are upper bounds of ratio(), so rejecting on them can never reject a true match.
+    if len(a) > len(b) + 25:
+        return False
+    sm = difflib.SequenceMatcher(None, a, b)
+    if sm.real_quick_ratio() < _TITLE_MATCH_RATIO or sm.quick_ratio() < _TITLE_MATCH_RATIO:
+        return False
+    return sm.ratio() >= _TITLE_MATCH_RATIO
 
 
 def _match_heading(line: str, chapters: List[ChapterRef]) -> Optional[int]:
