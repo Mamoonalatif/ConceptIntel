@@ -204,6 +204,28 @@ except Exception as e:
     logger.error("Ensure PostgreSQL is running and DATABASE_URL in .env is correct.")
 
 
+def _close_interrupted_runs() -> None:
+    """Runs on every start (not only when the schema changed)."""
+    try:
+        with engine.begin() as conn:
+            # Concept-structuring runs live in this process. If the server stopped mid-run the job
+            # row stays "in progress" forever (UI spins, a new run is refused with 409). Runs of
+            # that kind untouched for 10+ minutes cannot still be alive, so they are closed as
+            # Failed. The Awaiting* statuses are human review gates and are left alone.
+            conn.execute(text(
+                "UPDATE graph_build_jobs SET status = 'Failed', "
+                "error_message = 'Interrupted: the server stopped while this run was in progress. Start it again.', "
+                "updated_at = NOW() "
+                "WHERE status IN ('Queued','ExtractingText','CleaningAndStructuring','Diffing') "
+                "AND updated_at < NOW() - INTERVAL '10 minutes'"
+            ))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Could not close interrupted runs: {e}")
+
+
+_close_interrupted_runs()
+
+
 def seed_course_catalog():
     """Idempotently seed the predefined course catalog (only 3 offerings are ever
     selectable when creating a course instance). Only inserts if the table is empty.
