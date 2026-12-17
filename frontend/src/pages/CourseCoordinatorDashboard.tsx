@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { EmptyStateIllustration } from '../components/illustrations';
 import { ConceptEvidence } from '../components/ConceptEvidence';
+import { CourseFilterBar, filterCourses, NO_COURSE_FILTERS, type CourseFilters } from '../components/CourseFilterBar';
 
 // Shape of a course as returned by the courses API (only the fields this page uses).
 interface CourseInstance {
@@ -115,6 +116,7 @@ const CourseCoordinatorDashboard: React.FC = () => {
   const navigate = useNavigate();
 
   const [courses, setCourses] = useState<CourseInstance[]>([]);
+  const [courseFilters, setCourseFilters] = useState<CourseFilters>(NO_COURSE_FILTERS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -380,7 +382,11 @@ const CourseCoordinatorDashboard: React.FC = () => {
             </div>
           ) : (
             <div className="space-y-3">
-              {courses.map((course) => {
+              {courses.length > 1 && (
+                <CourseFilterBar items={courses} value={courseFilters} onChange={setCourseFilters}
+                  shown={filterCourses(courses, courseFilters).length} />
+              )}
+              {filterCourses(courses, courseFilters).map((course) => {
                 const isEditing = editingId === course.id;
                 return (
                   <div key={course.id} className="glass-panel rounded-2xl p-5 border border-border shadow-card">

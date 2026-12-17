@@ -9,6 +9,9 @@ Run from backend/:
     python scripts/benchmark_models.py
     python scripts/benchmark_models.py --models gemini-3.5-flash-lite gemini-2.5-flash --runs 3
     python scripts/benchmark_models.py --text applied_physics_notes.txt --in-price 0.10 --out-price 0.40
+    # Gemini vs Fireworks on the same text, plus a blind sheet a teacher rates without knowing the model:
+    python scripts/benchmark_models.py --models gemini-2.5-flash accounts/fireworks/models/qwen3-235b-a22b-instruct-2507 --text chapter.txt --runs 2 --blind
+    (ids starting "accounts/" use FIREWORKS_API_KEY from .env and COST money; pass --in-price/--out-price to see it)
 
 Metrics per model (averaged over runs):
   valid JSON rate   - answers that parsed and had a "concepts" list
@@ -18,10 +21,15 @@ Metrics per model (averaged over runs):
   junk rate         - share of concepts the app's own blacklist would reject (credit hours, textbook...)
   dangling prereqs  - prerequisites naming a concept that isn't in the answer
   duplicates/loops  - repeated concepts and self-prerequisites
+  grounded %        - concepts whose name (or most of its words) really appears in the source text
+  evidence %        - concepts for which a verbatim source passage can be found (the app's own evidence finder)
   est. cost         - only if --in-price/--out-price (USD per 1M tokens) are given
 """
 import argparse
+import csv
 import json
+import random
+import re
 import statistics
 import sys
 import time
@@ -68,8 +76,15 @@ logical errors before the program is run.
 """.strip()
 
 
+def is_fireworks(model: str) -> bool:
+    return model.startswith("accounts/")
+
+
 def client_for(model: str) -> OpenAI:
-    """Bare Gemini ids go to Google's free tier; 'vendor/model' ids go to OpenRouter (PAID per token)."""
+    """Bare Gemini ids go to Google's free tier; 'accounts/...' ids to Fireworks and 'vendor/model' ids to
+    OpenRouter (both PAID per token)."""
+    if is_fireworks(model):
+        return OpenAI(api_key=settings.FIREWORKS_API_KEY, base_url=settings.FIREWORKS_BASE_URL, timeout=120.0)
     if "/" in model:
         return OpenAI(api_key=settings.OPENROUTER_API_KEY, base_url=settings.OPENROUTER_BASE_URL, timeout=120.0)
     return OpenAI(api_key=settings.GEMINI_API_KEY, base_url=gs.GEMINI_OPENAI_BASE_URL, timeout=90.0)
@@ -96,7 +111,7 @@ def run_once(client: OpenAI, model: str, system_prompt: str, text: str):
             temperature=0.15,
             max_tokens=8000,
             timeout=120.0,
-            extra_body={"reasoning": {"exclude": True}} if "/" in model else {},
+            extra_body={"reasoning": {"exclude": True}} if "/" in model and not is_fireworks(model) else {},
         )
     except Exception as e:  # noqa: BLE001 - we report every failure mode instead of crashing the benchmark
         return None, time.monotonic() - started, 0, 0, f"{type(e).__name__}: {str(e)[:160]}"
@@ -116,7 +131,28 @@ def run_once(client: OpenAI, model: str, system_prompt: str, text: str):
     return data, elapsed, p_tok, c_tok, None
 
 
-def score(data: dict) -> dict:
+def _squash(text: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9+#]+", " ", (text or "").lower()).split())
+
+
+def grounding(concepts: list, text: str) -> tuple:
+    """(grounded, with_evidence): how many concepts are really in the source text. A name counts as grounded when
+    it appears verbatim or at least 60% of its words do; evidence = the app's finder returns a passage."""
+    from app.curriculum.hierarchy import find_evidence
+    haystack = _squash(text)
+    words = set(haystack.split())
+    grounded = evidence = 0
+    for c in concepts:
+        name = _squash(str(c.get("name") or ""))
+        toks = name.split()
+        if name and (name in haystack or (toks and sum(t in words for t in toks) / len(toks) >= 0.6)):
+            grounded += 1
+        if find_evidence(text, str(c.get("name") or ""), str(c.get("chapter_notes") or ""), str(c.get("description") or "")):
+            evidence += 1
+    return grounded, evidence
+
+
+def score(data: dict, text: str = "") -> dict:
     """Quality of the RAW answer, before the app's sanitizer cleans it up."""
     concepts = [c for c in data["concepts"] if isinstance(c, dict) and c.get("name")]
     names = [gs.normalize_concept_name(c["name"]) for c in concepts]
@@ -136,7 +172,10 @@ def score(data: dict) -> dict:
             elif pk not in known:
                 dangling += 1
     with_desc = sum(1 for c in concepts if len(str(c.get("description") or "")) >= 30)
+    grounded, evidence = grounding(concepts, text) if text else (0, 0)
     return {
+        "grounded_rate": grounded / len(names) if names else 0.0,
+        "evidence_rate": evidence / len(names) if names else 0.0,
         "concepts": len(names),
         "junk": junk,
         "junk_rate": junk / len(names) if names else 0.0,
@@ -161,14 +200,22 @@ def main():
     ap.add_argument("--text", help="path to a text file to extract from (default: built-in PF101 sample)")
     ap.add_argument("--in-price", type=float, help="USD per 1M input tokens, to estimate cost")
     ap.add_argument("--out-price", type=float, help="USD per 1M output tokens, to estimate cost")
+    ap.add_argument("--blind", action="store_true",
+                    help="also write a CSV of each model's concepts with shuffled labels (A, B, ...) for a teacher to rate "
+                         "without knowing which model wrote them, and a separate key file")
     args = ap.parse_args()
 
-    if not settings.GEMINI_API_KEY or settings.GEMINI_API_KEY.startswith("your_"):
+    if any(not is_fireworks(m) and "/" not in m for m in args.models) and (
+            not settings.GEMINI_API_KEY or settings.GEMINI_API_KEY.startswith("your_")):
         sys.exit("GEMINI_API_KEY is not set in backend/.env")
+    if any(is_fireworks(m) for m in args.models) and (
+            not settings.FIREWORKS_API_KEY or settings.FIREWORKS_API_KEY.startswith("your_")):
+        sys.exit("FIREWORKS_API_KEY is not set in backend/.env")
 
     text = Path(args.text).read_text(encoding="utf-8", errors="ignore") if args.text else SAMPLE_TEXT
     system_prompt = gs._build_system_prompt("Programming Fundamentals", "PF101", [], None)
-    or_prices = openrouter_prices() if any("/" in m for m in args.models) else {}
+    or_prices = openrouter_prices() if any("/" in m and not is_fireworks(m) for m in args.models) else {}
+    first_answers = {}  # model -> concepts of its first successful run (for the blind sheet)
 
     rows = []
     for model in args.models:
@@ -181,7 +228,8 @@ def main():
                 errors.append(err)
                 print(f"  run {i + 1}: FAILED in {secs:.1f}s - {err}")
                 continue
-            s = score(data)
+            s = score(data, text)
+            first_answers.setdefault(model, [c for c in data["concepts"] if isinstance(c, dict) and c.get("name")])
             results.append(s)
             latencies.append(secs)
             p_toks.append(p_tok)
@@ -195,6 +243,8 @@ def main():
             "dangling_rate": mean([r["dangling_rate"] for r in results]),
             "dupes": mean([r["duplicates"] + r["loops"] for r in results]),
             "desc_rate": mean([r["desc_rate"] for r in results]),
+            "grounded_rate": mean([r["grounded_rate"] for r in results]),
+            "evidence_rate": mean([r["evidence_rate"] for r in results]),
         })
         if model in or_prices:
             in_p, out_p = or_prices[model]
@@ -203,7 +253,7 @@ def main():
             rows[-1]["cost"] = (rows[-1]["p_tok"] * args.in_price + rows[-1]["c_tok"] * args.out_price) / 1_000_000
 
     has_cost = any("cost" in r for r in rows)
-    header = ["Model", "Valid JSON", "Latency (s)", "Tokens in/out", "Concepts", "Junk %", "Dangling prereq %", "Dupes+loops", "Described %"]
+    header = ["Model", "Valid JSON", "Latency (s)", "Tokens in/out", "Concepts", "Junk %", "Dangling prereq %", "Dupes+loops", "Described %", "Grounded %", "Evidence %"]
     if has_cost:
         header.append("Est. cost / call (USD)")
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
@@ -212,6 +262,7 @@ def main():
             r["model"], f"{r['ok']}/{r['runs']}", f"{r['latency']:.1f}", f"{r['p_tok']:.0f} / {r['c_tok']:.0f}",
             f"{r['concepts']:.1f}", f"{r['junk_rate'] * 100:.0f}", f"{r['dangling_rate'] * 100:.0f}",
             f"{r['dupes']:.1f}", f"{r['desc_rate'] * 100:.0f}",
+            f"{r['grounded_rate'] * 100:.0f}", f"{r['evidence_rate'] * 100:.0f}",
         ]
         if has_cost:
             cells.append(f"{r.get('cost', 0):.5f}")
@@ -225,12 +276,29 @@ def main():
         f"# Concept-extraction model comparison\n\nRun: {datetime.now():%Y-%m-%d %H:%M}  |  "
         f"runs per model: {args.runs}  |  input: {'file ' + args.text if args.text else 'built-in PF101 sample'}\n\n"
         f"{table}\n\nLower is better for: latency, junk %, dangling prereq %, dupes+loops. "
-        f"Higher is better for: valid JSON, described %.\n"
+        f"Higher is better for: valid JSON, described %, grounded %, evidence %. "
+        f"These are automatic checks; they do not replace a teacher rating the concepts (use --blind).\n"
         + "".join(f"\n**{r['model']} errors:** {'; '.join(r['errors'])}\n" for r in rows if r["errors"]),
         encoding="utf-8",
     )
     print("\n" + table)
     print(f"\nReport written to {out_path}")
+
+    if args.blind and first_answers:
+        labels = [chr(65 + i) for i in range(len(first_answers))]
+        order = list(first_answers)
+        random.shuffle(order)
+        stamp = f"{datetime.now():%Y%m%d_%H%M%S}"
+        sheet = out_dir / f"blind_rating_sheet_{stamp}.csv"
+        with open(sheet, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["Set", "Concept", "Description", "Rating (correct / wrong / unclear)", "Notes"])
+            for label, model in zip(labels, order):
+                for c in first_answers[model]:
+                    w.writerow([label, c.get("name", ""), " ".join(str(c.get("description") or "").split()), "", ""])
+        key = out_dir / f"blind_rating_key_{stamp}.txt"
+        key.write_text("\n".join(f"Set {label} = {model}" for label, model in zip(labels, order)), encoding="utf-8")
+        print(f"Blind sheet: {sheet}\nKey (do NOT show the teacher): {key}")
 
 
 if __name__ == "__main__":

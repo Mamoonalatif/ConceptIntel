@@ -2,9 +2,10 @@
 # admin overrides, enrollment-code lookup/regeneration and course-coordinator assignment.
 import secrets
 import string
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
 from pydantic import BaseModel
 from app.database.connection import get_db
 from app.database.models import Course, User, CourseCatalog, CourseCoordinatorAssignment
@@ -85,14 +86,50 @@ def _derive_prerequisite_course_id(db: Session, catalog_entry: CourseCatalog):
     return prereq_course.id if prereq_course else None
 
 
+def _escape_like(text: str) -> str:
+    """So a search for "50%" or "a_b" matches literally instead of acting as a wildcard."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _filter_courses(query, q: Optional[str], semester: Optional[str], status: Optional[str]):
+    """Optional name/code search plus exact semester and status filters; all-None changes nothing."""
+    if q and q.strip():
+        like = f"%{_escape_like(q.strip())}%"
+        query = query.filter(or_(Course.name.ilike(like, escape="\\"), Course.code.ilike(like, escape="\\")))
+    if semester and semester.strip():
+        query = query.filter(Course.semester == semester.strip())
+    if status and status.strip():
+        query = query.filter(Course.status == status.strip())
+    return query
+
+
+def _page(query, limit: Optional[int], offset: int):
+    """limit=None keeps the old "return everything" behaviour."""
+    if offset:
+        query = query.offset(offset)
+    if limit:
+        query = query.limit(limit)
+    return query.all()
+
+
 # --- Course Catalog: public/authenticated read-only listing (for teacher dropdown) ---
 
 # GET /courses/catalog - any logged-in user; feeds the teacher's course-creation dropdown.
 # UI→API: TeacherDashboard.tsx · fetchCatalog() → courseService.getCatalog
 @router.get("/catalog", response_model=List[CourseCatalogResponse])
-def list_catalog(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    """Read-only listing of the predefined course catalog, for the teacher-facing dropdown."""
-    return db.query(CourseCatalog).all()
+def list_catalog(
+    q: Optional[str] = Query(None, max_length=100, description="Search by name or code"),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    """Read-only listing of the predefined course catalog, for the teacher-facing dropdown. With no query
+    parameters it returns everything (as before); `q`, `limit` and `offset` keep it fast on a large catalog."""
+    query = db.query(CourseCatalog)
+    if q and q.strip():
+        like = f"%{_escape_like(q.strip())}%"
+        query = query.filter(or_(CourseCatalog.name.ilike(like, escape="\\"), CourseCatalog.code.ilike(like, escape="\\")))
+    return _page(query.order_by(CourseCatalog.name.asc()), limit, offset)
 
 
 # --- Admin: Course Catalog management ---
@@ -220,11 +257,18 @@ def create_course(
 # UI→API: ContentStudioPage.tsx · load() → courseService.getTeacherCourses
 @router.get("/teacher/my-courses", response_model=List[CourseResponse])
 def get_teacher_courses(
+    q: Optional[str] = Query(None, max_length=100, description="Search by name or code"),
+    semester: Optional[str] = Query(None, max_length=50),
+    status_filter: Optional[str] = Query(None, alias="status", max_length=30),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     current_teacher: User = Depends(get_current_teacher)
 ):
-    """Retrieve courses created by the authenticated teacher."""
-    return db.query(Course).filter(Course.teacher_id == current_teacher.id).all()
+    """Retrieve courses created by the authenticated teacher. Optional search/semester/status filters and
+    limit/offset; with none of them the full list is returned, as before."""
+    query = db.query(Course).filter(Course.teacher_id == current_teacher.id)
+    return _page(_filter_courses(query, q, semester, status_filter).order_by(Course.id.desc()), limit, offset)
 
 
 # GET /courses/all - every course (any logged-in user).
@@ -233,11 +277,18 @@ def get_teacher_courses(
 # UI→API: ContentStudioPage.tsx · load() → courseService.getAll
 # UI→API: CourseCoordinatorDashboard.tsx · fetchCourses() → courseService.getAll
 @router.get("/all", response_model=List[CourseResponse])
-def get_all_courses(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def get_all_courses(
+    q: Optional[str] = Query(None, max_length=100, description="Search by name or code"),
+    semester: Optional[str] = Query(None, max_length=50),
+    status_filter: Optional[str] = Query(None, alias="status", max_length=30),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
     """Retrieve all courses (accessible by any logged in user). A dedicated Course/
     Program Coordinator account only gets the courses it is assigned to, so its
     dashboard doesn't list (or offer graph actions on) everyone else's courses."""
-    courses = db.query(Course).all()
+    courses = _filter_courses(db.query(Course), q, semester, status_filter).order_by(Course.id.desc()).all()
     is_coordinator = (
         current_user.role.lower() in ("course_coordinator", "program_coordinator")
         or current_user.is_course_coordinator
@@ -245,11 +296,11 @@ def get_all_courses(db: Session = Depends(get_db), current_user: User = Depends(
     )
     if is_coordinator and current_user.role.lower() != "admin":
         # A coordinator who also teaches keeps their own sections alongside the assigned ones.
-        return [
+        courses = [
             c for c in courses
             if c.teacher_id == current_user.id or coordinator_covers_course(db, c, current_user)
         ]
-    return courses
+    return courses[offset:offset + limit] if limit else courses[offset:]
 
 
 # GET /courses/lookup/{code} - public, rate-limited preview of a course by enrollment code.

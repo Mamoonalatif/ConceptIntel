@@ -23,6 +23,7 @@ import { LectureFiles } from '../components/content/LectureFiles';
 import { PracticeHub } from '../components/PracticeHub';
 import { LiveQuiz } from '../components/LiveQuiz';
 import { apiErrorMessage } from '../lib/apiError';
+import { SearchableSelect } from '../components/SearchableSelect';
 
 // Normalised course shape used by the picker (teacher, admin and student APIs return different shapes).
 interface CourseLite {
@@ -194,17 +195,16 @@ export const ContentStudioPage: React.FC = () => {
               <div className="flex flex-wrap items-end justify-between gap-4">
                 <div className="flex-1 min-w-[220px]">
                   <label className="block text-xs font-semibold text-text-secondary mb-1.5">Course</label>
-                  <select
-                    className="input-light w-full text-sm"
-                    value={courseId ?? ''}
-                    onChange={(e) => handleCourseChange(parseInt(e.target.value, 10))}
-                  >
-                    {courses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}{c.code ? ` (${c.code})` : ''}{c.semester ? ` — ${c.semester}` : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <SearchableSelect
+                    value={courseId != null ? String(courseId) : ''}
+                    onChange={(v) => handleCourseChange(parseInt(v, 10))}
+                    placeholder="Select a course…"
+                    options={courses.map((c) => ({
+                      value: String(c.id),
+                      label: `${c.name}${c.code ? ` (${c.code})` : ''}`,
+                      hint: c.semester || undefined,
+                    }))}
+                  />
                 </div>
                 {selectedCourse && (
                   <div className="flex gap-2">

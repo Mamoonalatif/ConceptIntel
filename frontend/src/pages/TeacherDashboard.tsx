@@ -9,6 +9,8 @@ import { apiErrorMessage } from '../lib/apiError';
 import { AppShell, type NavItem } from '../components/AppShell';
 import { TodayTeachingWidget } from '../components/TodayTeachingWidget';
 import { EmptyStateIllustration } from '../components/illustrations';
+import { CourseFilterBar, filterCourses, NO_COURSE_FILTERS, type CourseFilters } from '../components/CourseFilterBar';
+import { SearchableSelect } from '../components/SearchableSelect';
 import { COURSE_THEME_PALETTE, getCourseBannerClass } from '../lib/courseTheme';
 import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import {
@@ -58,6 +60,8 @@ const TeacherDashboard: React.FC = () => {
   const [copiedCourseId, setCopiedCourseId] = useState<number | null>(null);
 
   const [courses, setCourses] = useState<Course[]>([]);
+  const [courseFilters, setCourseFilters] = useState<CourseFilters>(NO_COURSE_FILTERS);
+  const visibleCourses = filterCourses(courses, courseFilters);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -338,8 +342,14 @@ const TeacherDashboard: React.FC = () => {
               <span className="text-xs text-text-muted">{courses.length} total</span>
             </div>
 
+            {courses.length > 1 && (
+              <CourseFilterBar items={courses} value={courseFilters} onChange={setCourseFilters} shown={visibleCourses.length} />
+            )}
+            {courses.length > 0 && visibleCourses.length === 0 && (
+              <div className="text-sm text-text-muted py-6 text-center">No course matches these filters.</div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {courses.map((course, i) => {
+              {visibleCourses.map((course, i) => {
                 const prereqCourse = courses.find(c => c.id === course.prerequisite_course_id);
                 return (
                   <div
@@ -471,17 +481,13 @@ const TeacherDashboard: React.FC = () => {
 
               <div>
                 <label className="block text-sm font-semibold text-text-secondary mb-1.5">Course *</label>
-                <select
+                <SearchableSelect
                   required
-                  className="input-light"
                   value={catalogId}
-                  onChange={(e) => setCatalogId(e.target.value)}
-                >
-                  <option value="">Select a predefined course...</option>
-                  {catalog.map(c => (
-                    <option key={c.id} value={c.id}>{c.name} ({c.code})</option>
-                  ))}
-                </select>
+                  onChange={setCatalogId}
+                  placeholder="Select a predefined course..."
+                  options={catalog.map((c) => ({ value: String(c.id), label: `${c.name} (${c.code})` }))}
+                />
               </div>
 
               {selectedCatalogEntry && (

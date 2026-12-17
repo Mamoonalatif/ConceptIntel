@@ -9,6 +9,7 @@ import { AppShell, type NavItem } from '../components/AppShell';
 import { ToDoList } from '../components/ToDoList';
 import { TodayTeachingWidget } from '../components/TodayTeachingWidget';
 import { EmptyStateIllustration } from '../components/illustrations';
+import { CourseFilterBar, filterCourses, NO_COURSE_FILTERS, type CourseFilters } from '../components/CourseFilterBar';
 import { getCourseBannerClass } from '../lib/courseTheme';
 import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import {
@@ -40,6 +41,7 @@ const StudentDashboard: React.FC = () => {
   const location = useLocation();
 
   const [enrollments, setEnrollments] = useState<EnrollmentDetail[]>([]);
+  const [courseFilters, setCourseFilters] = useState<CourseFilters>(NO_COURSE_FILTERS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -253,8 +255,12 @@ const StudentDashboard: React.FC = () => {
               <span className="text-xs text-text-muted">{enrollments.length} course{enrollments.length !== 1 ? 's' : ''}</span>
             </div>
 
+            {enrollments.length > 1 && (
+              <CourseFilterBar items={enrollments.map((e) => e.course)} value={courseFilters} onChange={setCourseFilters}
+                shown={enrollments.filter((e) => filterCourses([e.course], courseFilters).length > 0).length} />
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {enrollments.map((enr, i) => (
+              {enrollments.filter((e) => filterCourses([e.course], courseFilters).length > 0).map((enr, i) => (
                 <div
                   key={enr.id}
                   className="group glass-panel-interactive rounded-2xl overflow-hidden border border-border/40 animate-fade-up transition-all cursor-pointer"
