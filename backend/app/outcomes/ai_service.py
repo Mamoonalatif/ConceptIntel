@@ -25,7 +25,7 @@ from app.observability import trace_ai_call
 logger = logging.getLogger("conceptintel.outcomes.ai")
 
 
-def _call_json(system_prompt: str, user_content: str, max_tokens: int = 2500) -> Dict[str, Any]:
+def _call_json(system_prompt: str, user_content: str, max_tokens: int = 2500, timeout: float = 60.0) -> Dict[str, Any]:
     """Send one system+user prompt to the model in JSON mode and return the parsed object.
     Retries up to 3 times on bad output; raises RuntimeError if no key is configured, on a
     payment error, or after 3 failures."""
@@ -47,7 +47,7 @@ def _call_json(system_prompt: str, user_content: str, max_tokens: int = 2500) ->
                 response_format={"type": "json_object"},
                 temperature=0.2,
                 max_tokens=max_tokens,
-                timeout=60.0,
+                timeout=timeout,
                 extra_body=_reasoning_extra_body(),
             )
             raw_content = response.choices[0].message.content

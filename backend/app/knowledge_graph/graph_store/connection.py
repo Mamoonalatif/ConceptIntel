@@ -92,6 +92,11 @@ class Neo4jConnectionMixin:
             return
         self._connect()
 
+    def is_available(self) -> bool:
+        """True when a connection exists or can be made right now (retries are rate-limited)."""
+        self._ensure_connected()
+        return self.driver is not None
+
     def close(self):
         """Closes the underlying driver connection if one is open."""
         if self.driver:

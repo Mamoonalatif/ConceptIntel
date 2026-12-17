@@ -42,7 +42,11 @@ def run_hierarchy_job(job_id: int) -> int:
 
         # strict: an unreachable graph must fail the job, not silently produce a diff
         # that treats every concept as new.
-        existing_nodes = neo4j_service.get_catalog_graph(job.catalog_id, strict=True)["nodes"]
+        try:
+            existing_nodes = neo4j_service.get_catalog_graph(job.catalog_id, strict=True)["nodes"]
+        except ConnectionError:
+            raise ValueError("The concept graph database (Neo4j) could not be reached, so the run was "
+                             "stopped before using any AI calls. Try again in a minute.")
         existing_contexts = neo4j_service.get_chapter_contexts(job.catalog_id)
 
         known_names = [n.get("name", "") for n in existing_nodes]

@@ -57,10 +57,20 @@ def _with_model_fallback(client: OpenAI) -> OpenAI:
     fallbacks = [m.strip() for m in (getattr(settings, "GAME_FALLBACK_MODELS", "") or "").split(",") if m.strip()]
     original = client.chat.completions.create
     busy = (429, 500, 502, 503, 504)
+    # model -> time.monotonic() until which it is skipped. A model that just answered 503 is very likely still
+    # overloaded, so trying it first on every call wasted a round trip each time (hundreds per run).
+    skip_until: dict = {}
+    SKIP_SECONDS = 180.0
 
     def create(*args, **kwargs):
         # Every call is logged to Langfuse (no-op when unconfigured) with model, tokens and latency.
         started = datetime.now(timezone.utc)
+        wanted = kwargs.get("model")
+        if wanted and skip_until.get(wanted, 0) > time.monotonic():
+            for alt in fallbacks:
+                if alt != wanted and skip_until.get(alt, 0) <= time.monotonic():
+                    kwargs = {**kwargs, "model": alt}
+                    break
         try:
             response = original(*args, **kwargs)
             record_generation(kwargs.get("model"), kwargs.get("messages"), response, started, datetime.now(timezone.utc))
@@ -70,6 +80,7 @@ def _with_model_fallback(client: OpenAI) -> OpenAI:
             if getattr(exc, "status_code", None) not in busy:
                 raise
             primary = kwargs.get("model")
+            skip_until[primary] = time.monotonic() + SKIP_SECONDS
             last = exc
             for model in fallbacks:
                 if model == primary:
@@ -81,6 +92,7 @@ def _with_model_fallback(client: OpenAI) -> OpenAI:
                 except Exception as inner:  # noqa: BLE001
                     if getattr(inner, "status_code", None) not in busy + (404,):
                         raise
+                    skip_until[model] = time.monotonic() + SKIP_SECONDS
                     last = inner
             raise last
 
