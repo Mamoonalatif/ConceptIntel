@@ -116,3 +116,77 @@ def test_extraction_attaches_evidence_to_diff_context():
     diff = hierarchy.build_hierarchy_diff(
         [chapter], {1: cands}, [], [], embed=None, judge=None, delta=lambda items: {})
     assert "named storage location" in diff.chapter_contexts[0].evidence
+
+
+# ── run guard: a run stops by itself instead of quietly spending credit ──
+
+def _fake_call_json(monkeypatch, behaviour):
+    """Replaces the model call under curriculum.llm; `behaviour(on_usage)` returns a dict or raises RuntimeError."""
+    from app.curriculum import llm
+    monkeypatch.setattr(llm, "_throttle_for_free_tier", lambda: None)
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    monkeypatch.setattr(llm, "_call_json", lambda *a, on_usage=None, **k: behaviour(on_usage))
+    return llm
+
+
+def test_run_stops_after_repeated_failures_without_more_calls(monkeypatch):
+    calls = []
+
+    def always_fails(on_usage):
+        calls.append(1)
+        on_usage(1000, 500)  # a broken reply is still billed
+        raise RuntimeError("Outcomes AI call failed after 3 attempts: invalid JSON")
+
+    llm = _fake_call_json(monkeypatch, always_fails)
+    monkeypatch.setattr(llm.settings, "RUN_MAX_FAILED_ROUNDS", 3)
+    guard, token = llm.begin_run_guard()
+    try:
+        with pytest.raises(llm.RunStopped) as e:
+            llm.call_json("s", "u")
+        assert "failed 3 times in a row" in str(e.value) and "saved" in str(e.value)
+        assert len(calls) == 3  # not ROUNDS x attempts
+        assert guard.tokens == 4500
+    finally:
+        llm.end_run_guard(token)
+
+
+def test_a_success_resets_the_failure_count(monkeypatch):
+    seq = iter([RuntimeError("busy"), RuntimeError("busy"), {"ok": 1}])
+
+    def flaky(on_usage):
+        item = next(seq)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    llm = _fake_call_json(monkeypatch, flaky)
+    monkeypatch.setattr(llm.settings, "RUN_MAX_FAILED_ROUNDS", 3)
+    guard, token = llm.begin_run_guard()
+    try:
+        assert llm.call_json("s", "u") == {"ok": 1}
+        assert guard.failed_in_a_row == 0
+    finally:
+        llm.end_run_guard(token)
+
+
+def test_token_budget_stops_the_run_with_a_plain_message(monkeypatch):
+    def costly(on_usage):
+        on_usage(600, 400)
+        return {"ok": 1}
+
+    llm = _fake_call_json(monkeypatch, costly)
+    monkeypatch.setattr(llm.settings, "RUN_MAX_TOKENS", 2500)
+    guard, token = llm.begin_run_guard()
+    try:
+        llm.call_json("s", "u"); llm.call_json("s", "u")  # 2000 tokens used
+        llm.call_json("s", "u")                            # 3000: allowed, the limit is checked before a call
+        with pytest.raises(llm.RunStopped) as e:
+            llm.call_json("s", "u")
+        assert "limit of 2,500 tokens" in str(e.value) and "RUN_MAX_TOKENS" in str(e.value)
+    finally:
+        llm.end_run_guard(token)
+
+
+def test_outside_a_run_nothing_is_limited(monkeypatch):
+    llm = _fake_call_json(monkeypatch, lambda on_usage: {"ok": 1})
+    assert llm.call_json("s", "u") == {"ok": 1}  # no guard active: other features are unaffected

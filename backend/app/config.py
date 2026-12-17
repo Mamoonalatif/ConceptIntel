@@ -101,6 +101,10 @@ class Settings:
     # When enabled, GENERATION_MODEL must be a bare Gemini model id Google's endpoint
     # accepts (e.g. "gemini-2.5-flash-lite"), NOT an OpenRouter-style "google/..." id.
     GEMINI_DIRECT: bool = os.getenv("GEMINI_DIRECT", "false").lower() == "true"
+    # Safety limits for ONE concept-generation run (see curriculum/llm.py RunGuard): the run stops with a clear message
+    # instead of spending on. Tokens = prompt + completion across every AI call of the run (billed failures included).
+    RUN_MAX_TOKENS: int = int(os.getenv("RUN_MAX_TOKENS", "2500000"))
+    RUN_MAX_FAILED_ROUNDS: int = int(os.getenv("RUN_MAX_FAILED_ROUNDS", "6"))  # in a row, with no success between
     # Adds X-DB-Queries / Server-Timing headers to every response (see app/profiling.py). Dev/QA only.
     PROFILE_REQUESTS: bool = os.getenv("PROFILE_REQUESTS", "false").lower() == "true"
     OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")

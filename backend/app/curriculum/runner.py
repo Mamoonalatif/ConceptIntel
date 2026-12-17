@@ -10,6 +10,7 @@ from typing import Any, Dict, List
 from app.content_processing.pipeline_service import _fail_job, _get_job_or_raise, _update_status
 from app.curriculum import service
 from app.curriculum.hierarchy import build_hierarchy_diff, extract_chapter_concepts
+from app.curriculum.llm import begin_run_guard, end_run_guard
 from app.database.connection import SessionLocal
 from app.database.models import CourseCatalog, GraphBuildJobChapter
 from app.knowledge_graph import revision_service
@@ -21,6 +22,7 @@ logger = logging.getLogger("conceptintel.curriculum.runner")
 def run_hierarchy_job(job_id: int) -> int:
     """Returns the new GraphRevision id. Any failure marks the job Failed with the reason."""
     db = SessionLocal()
+    guard, guard_token = begin_run_guard()
     try:
         job = _get_job_or_raise(db, job_id)
         _update_status(db, job, "ExtractingText")
@@ -60,10 +62,12 @@ def run_hierarchy_job(job_id: int) -> int:
         diff = build_hierarchy_diff(outline_dicts, candidates, existing_nodes, existing_contexts)
         revision = revision_service.create_revision(db, job, job.catalog_id, diff)
         _update_status(db, job, "AwaitingTeacherReview")
+        logger.info("Hierarchy job %d finished: %s", job_id, guard.summary())
         return revision.id
     except Exception as e:
-        logger.error("Hierarchy job %d failed: %s", job_id, e)
+        logger.error("Hierarchy job %d failed after %s: %s", job_id, guard.summary(), e)
         _fail_job(job_id, str(e))
         raise
     finally:
+        end_run_guard(guard_token)
         db.close()

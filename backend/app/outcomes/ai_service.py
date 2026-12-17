@@ -25,10 +25,12 @@ from app.observability import trace_ai_call
 logger = logging.getLogger("conceptintel.outcomes.ai")
 
 
-def _call_json(system_prompt: str, user_content: str, max_tokens: int = 2500, timeout: float = 60.0) -> Dict[str, Any]:
+def _call_json(system_prompt: str, user_content: str, max_tokens: int = 2500, timeout: float = 60.0,
+               on_usage=None) -> Dict[str, Any]:
     """Send one system+user prompt to the model in JSON mode and return the parsed object.
     Retries up to 3 times on bad output; raises RuntimeError if no key is configured, on a
-    payment error, or after 3 failures."""
+    payment error, or after 3 failures. `on_usage(prompt_tokens, completion_tokens)` is told what each reply cost
+    (also for replies that then fail validation - those are billed too)."""
     client = _get_client()
     if client is None:
         raise RuntimeError(
@@ -50,6 +52,11 @@ def _call_json(system_prompt: str, user_content: str, max_tokens: int = 2500, ti
                 timeout=timeout,
                 extra_body=_reasoning_extra_body(),
             )
+            if on_usage:
+                usage = getattr(response, "usage", None)
+                content = response.choices[0].message.content or ""
+                on_usage(getattr(usage, "prompt_tokens", None) or (len(system_prompt) + len(user_content)) // 4,
+                         getattr(usage, "completion_tokens", None) or len(content) // 4)
             raw_content = response.choices[0].message.content
             if not raw_content:
                 raise ValueError(f"Model returned empty content (finish_reason={response.choices[0].finish_reason}).")
