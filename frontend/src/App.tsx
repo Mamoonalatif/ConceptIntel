@@ -18,6 +18,7 @@ const RequestTeacherAccess = React.lazy(() => import('./pages/RequestTeacherAcce
 const TeacherDashboard = React.lazy(() => import('./pages/TeacherDashboard'));
 const StudentDashboard = React.lazy(() => import('./pages/StudentDashboard'));
 const AdminDashboard = React.lazy(() => import('./pages/AdminDashboard'));
+const ModelComparisonPage = React.lazy(() => import('./pages/ModelComparisonPage'));
 const ProgramCoordinatorDashboard = React.lazy(() => import('./pages/ProgramCoordinatorDashboard'));
 const CourseCoordinatorDashboard = React.lazy(() => import('./pages/CourseCoordinatorDashboard'));
 const CourseDetail = React.lazy(() => import('./pages/CourseDetail'));
@@ -231,6 +232,14 @@ const AppContent: React.FC = () => {
           element={
             <PrivateRoute requiredRole="admin">
               <AdminDashboard />
+            </PrivateRoute>
+          }
+        />
+        <Route
+          path="/admin/model-comparison"
+          element={
+            <PrivateRoute requiredRole="admin">
+              <ModelComparisonPage />
             </PrivateRoute>
           }
         />

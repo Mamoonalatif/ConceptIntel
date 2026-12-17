@@ -11,8 +11,7 @@ import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import {
   Shield, Mail, CheckCircle2, XCircle, Plus, RefreshCw, Copy, Check,
   ClipboardList, UserPlus, AlertCircle, Users, BookOpen, Trash2,
-  Download, Edit, Search, GraduationCap, X
-} from 'lucide-react';
+  Download, Edit, Search, GraduationCap, X, FlaskConical } from 'lucide-react';
 import { EmptyStateIllustration } from '../components/illustrations';
 
 // Which sidebar section is currently displayed.
@@ -653,6 +652,7 @@ const AdminDashboard: React.FC = () => {
       ) : undefined,
     },
     { key: 'logs', label: 'Activity Logs', icon: Download, active: activeSection === 'logs', onClick: () => setActiveSection('logs') },
+    { key: 'model-comparison', label: 'Model Comparison', icon: FlaskConical, href: '/admin/model-comparison' },
   ];
 
   return (

@@ -12,6 +12,21 @@ import axios from 'axios';
 // waits ~210 ms for the fallback to IPv4 (measured: 212 ms vs 2 ms to connect). Deployed builds set VITE_API_URL.
 export const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
 
+// ── Connection status ────────────────────────────────────────────────────────
+// One place that knows whether the server is reachable, so every page can show the same calm banner instead of
+// each inventing its own message (or an empty state that looks like "you have no data"). "Down" = the request never
+// got an answer (no network / server off) or the gateway said 502/503/504 (for example the database is unreachable).
+// A slow request (timeout) is not "down", and the next successful response clears the flag.
+let connectionDown = false;
+export const isConnectionDown = () => connectionDown;
+const setConnectionDown = (down: boolean) => {
+  if (down === connectionDown) return;
+  connectionDown = down;
+  window.dispatchEvent(new Event('conceptintel:connection'));
+};
+window.addEventListener('offline', () => setConnectionDown(true));
+window.addEventListener('online', () => setConnectionDown(false));
+
 // Shared axios instance: base URL, JSON headers and a 20s timeout. All services use it.
 const api = axios.create({
   baseURL: API_URL,
@@ -87,9 +102,15 @@ const refreshAccessToken = (): Promise<string | null> => {
 
 // Response interceptor: on a 401, refresh the token once and retry the original request; if that fails, broadcast 'session-expired'.
 api.interceptors.response.use(
-  (response) => response,
+  (response) => { setConnectionDown(false); return response; },
   async (error) => {
     const config = error.config;
+    if (error.response) {
+      if ([502, 503, 504].includes(error.response.status)) setConnectionDown(true);
+      else setConnectionDown(false); // the server answered, so the connection itself is fine
+    } else if (error.code !== 'ECONNABORTED' && error.code !== 'ERR_CANCELED') {
+      setConnectionDown(true);
+    }
     const isAuthExempt = !config || REFRESH_EXEMPT_PATHS.some((p) => config.url?.includes(p));
     // A session for an unverified account: drop it and send them to verification.
     if (

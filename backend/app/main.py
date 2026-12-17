@@ -4,6 +4,7 @@ import uvicorn
 import logging
 import threading
 import time
+from sqlalchemy.exc import OperationalError, TimeoutError as SATimeoutError
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -34,6 +35,7 @@ from app.calendar.routes import router as calendar_router
 from app.contact.routes import router as contact_router
 from app.comments.routes import router as comments_router
 from app.analytics.routes import router as analytics_router
+from app.model_eval.routes import router as model_eval_router
 from app.content_processing.routes import router as content_processing_router
 from app.schedule.routes import router as schedule_router
 from app.curriculum.routes import router as curriculum_router
@@ -296,6 +298,19 @@ app = FastAPI(
 )
 
 
+DB_DOWN_MESSAGE = ("The database can't be reached right now. This is usually an internet connection problem - "
+                   "check your connection and try again in a moment. Nothing was lost.")
+
+
+@app.exception_handler(OperationalError)
+@app.exception_handler(SATimeoutError)
+async def database_unreachable_handler(request: Request, exc: Exception):
+    """No internet / database paused: answer 503 with a plain message (the frontend shows its connection banner for
+    503) instead of the generic 500 "something went wrong" that looks like a bug in the app."""
+    logger.warning("Database unreachable on %s %s: %s", request.method, request.url.path, str(exc)[:160])
+    return JSONResponse(status_code=503, content={"detail": DB_DOWN_MESSAGE})
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     """Last line of defence: any bug that escapes a route becomes a readable JSON error
@@ -379,6 +394,7 @@ app.include_router(calendar_router, prefix="/api")
 app.include_router(contact_router, prefix="/api")
 app.include_router(comments_router, prefix="/api")
 app.include_router(analytics_router, prefix="/api")
+app.include_router(model_eval_router, prefix="/api")
 app.include_router(content_processing_router, prefix="/api")
 app.include_router(schedule_router, prefix="/api")
 app.include_router(curriculum_router, prefix="/api")

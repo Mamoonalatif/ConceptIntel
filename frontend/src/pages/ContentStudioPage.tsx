@@ -179,7 +179,7 @@ export const ContentStudioPage: React.FC = () => {
             <div className="shimmer-loader h-5 w-1/3 rounded mb-3" />
             <div className="shimmer-loader h-24 w-full rounded-xl" />
           </div>
-        ) : courses.length === 0 ? (
+        ) : courses.length === 0 && error ? null : courses.length === 0 ? (
           <div className="glass-panel rounded-2xl p-8 border border-border shadow-card text-center">
             <EmptyStateIllustration className="w-24 h-24 mx-auto mb-3" />
             <h3 className="text-base font-bold text-text-primary mb-1">No courses yet</h3>

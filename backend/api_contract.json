@@ -875,6 +875,26 @@
     "title": "Body_replace_file_api_files__id__put",
     "type": "object"
    },
+   "Body_score_ratings_api_model_eval_ratings_post": {
+    "properties": {
+     "key": {
+      "format": "binary",
+      "title": "Key",
+      "type": "string"
+     },
+     "sheet": {
+      "format": "binary",
+      "title": "Sheet",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sheet",
+     "key"
+    ],
+    "title": "Body_score_ratings_api_model_eval_ratings_post",
+    "type": "object"
+   },
    "Body_submit_assignment_api_courses__course_id__assignments__assignment_id__submit_post": {
     "properties": {
      "file": {
@@ -21624,6 +21644,76 @@
     "summary": "Get My Mastery",
     "tags": [
      "Mastery"
+    ]
+   }
+  },
+  "/api/model-eval/overview": {
+   "get": {
+    "description": "The model in use now, recent benchmark reports, and saved teacher-rating results.",
+    "operationId": "overview_api_model_eval_overview_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Overview",
+    "tags": [
+     "Model comparison"
+    ]
+   }
+  },
+  "/api/model-eval/ratings": {
+   "post": {
+    "description": "Accuracy per model from a teacher's filled-in blind sheet plus the key file the benchmark wrote.",
+    "operationId": "score_ratings_api_model_eval_ratings_post",
+    "requestBody": {
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_score_ratings_api_model_eval_ratings_post"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Score Ratings",
+    "tags": [
+     "Model comparison"
     ]
    }
   },

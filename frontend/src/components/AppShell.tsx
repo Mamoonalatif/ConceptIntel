@@ -9,6 +9,7 @@ import { KeyRound, LogOut, Menu, X, CalendarDays, Sparkles, Settings, Bell, User
 import { courseService, enrollmentService } from '../services/api';
 import { Avatar } from './Avatar';
 import { FoxMark } from '../components/FoxMark';
+import { ConnectionBanner } from './ConnectionBanner';
 
 // One entry in the sidebar; may be top-level or an indented course/section link.
 export interface NavItem {
@@ -414,6 +415,7 @@ export const AppShell: React.FC<AppShellProps> = ({ roleLabel, navItems, childre
                 {headerActions}
               </div>
             )}
+            <ConnectionBanner />
             {children}
           </div>
         </main>
