@@ -79,3 +79,12 @@ def test_clear_failed_runs_removes_only_failed_runs_without_a_revision(db):
     ids = {keep_running.id, keep_review.id, failed_with_rev.id}
     assert routes.clear_failed_runs(course.id, db, teacher) == {"removed": 1}
     assert {j.id for j in db.query(GraphBuildJob).all()} == ids
+
+
+def test_coverage_works_from_the_outline_before_anything_is_generated():
+    outline = [{"number": 1, "title": "Basics", "topics": ["Variables", "Operators"]},
+               {"number": 2, "title": "Loops", "topics": ["while"]}]
+    r = teacher_tools.concept_coverage([], [{"number": 1, "ready": True}, {"number": 2, "ready": False}], outline)
+    assert [c["state"] for c in r["chapters"]] == ["not_generated", "no_text"]
+    assert r["chapters"][0]["empty_topics"] == ["Variables", "Operators"]
+    assert r["totals"]["chapters"] == 2 and r["totals"]["concepts"] == 0

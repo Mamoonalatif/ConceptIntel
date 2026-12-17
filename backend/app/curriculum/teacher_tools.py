@@ -6,24 +6,33 @@ import io
 from typing import Any, Dict, List
 
 
-def concept_coverage(hierarchy: List[Dict[str, Any]], text_coverage: List[Dict[str, Any]]) -> Dict[str, Any]:
+def concept_coverage(hierarchy: List[Dict[str, Any]], text_coverage: List[Dict[str, Any]],
+                     outline: List[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Per outline chapter: concepts, topics with none, concepts lacking a book passage, and whether the chapter
-    has usable uploaded text. `text_coverage` is `service.chapter_coverage` output ({number, ready, ...})."""
+    has usable uploaded text. The chapter list comes from the APPROVED OUTLINE (so it works before anything is
+    generated); the graph `hierarchy` only supplies the concepts found so far. `text_coverage` is
+    `service.chapter_coverage` output ({number, ready, ...})."""
     ready = {c["number"]: bool(c.get("ready")) for c in text_coverage}
+    in_graph = {ch["number"]: ch for ch in hierarchy}
+    base = outline if outline else [{"number": ch["number"], "title": ch["title"],
+                                     "topics": [t["name"] for t in ch["topics"] if not t.get("extra")]} for ch in hierarchy]
     chapters = []
-    for ch in hierarchy:
-        concepts = [c for t in ch["topics"] for c in t["concepts"]]
-        empty_topics = [t["name"] for t in ch["topics"] if not t["concepts"] and not t.get("extra")]
+    for oc in sorted(base, key=lambda c: c["number"]):
+        g_topics = {t["name"]: t for t in (in_graph.get(oc["number"]) or {}).get("topics", [])}
+        names = list(oc.get("topics") or [])
+        extra = [n for n, t in g_topics.items() if n not in names and t.get("extra")]
+        concepts = [c for t in g_topics.values() for c in t["concepts"]]
+        empty_topics = [n for n in names if not (g_topics.get(n) or {}).get("concepts")]
         chapters.append({
-            "number": ch["number"],
-            "title": ch["title"],
-            "topic_count": len(ch["topics"]),
+            "number": oc["number"],
+            "title": oc["title"],
+            "topic_count": len(names) + len(extra),
             "concept_count": len(concepts),
             "empty_topics": empty_topics,
             "without_evidence": sum(1 for c in concepts if not c.get("evidence")),
-            "has_text": ready.get(ch["number"], False),
+            "has_text": ready.get(oc["number"], False),
             # what the teacher should do next for this chapter
-            "state": ("no_text" if not ready.get(ch["number"], False) and not concepts
+            "state": ("no_text" if not ready.get(oc["number"], False) and not concepts
                       else "not_generated" if not concepts
                       else "gaps" if empty_topics
                       else "complete"),

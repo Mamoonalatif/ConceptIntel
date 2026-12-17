@@ -76,10 +76,13 @@ export const ConceptCoverageReport: React.FC<{ courseId: number; refreshKey?: nu
       <ul className="space-y-1">
         {data.chapters.map((c) => (
           <li key={c.number} className="flex items-start justify-between gap-3 text-[13px] py-1 border-b border-border/60 last:border-0">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <span className="font-semibold text-text-primary">Chapter {c.number}: {c.title}</span>
               {c.empty_topics.length > 0 && (
-                <p className="text-[12px] text-text-muted">No concepts yet for: {c.empty_topics.join(', ')}</p>
+                <p className="text-[12px] text-text-muted break-words">
+                  No concepts yet for {c.empty_topics.length} topic(s): {c.empty_topics.slice(0, 4).join(', ')}
+                  {c.empty_topics.length > 4 && ` and ${c.empty_topics.length - 4} more`}
+                </p>
               )}
             </div>
             <span className={`shrink-0 text-[11px] font-semibold border rounded-full px-2 py-0.5 ${STATE[c.state].cls}`}>

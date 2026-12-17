@@ -315,7 +315,9 @@ def get_concept_coverage(course_id: int, db: Session = Depends(get_db), teacher:
         hierarchy = neo4j_service.get_catalog_hierarchy(catalog_id, strict=True)
     except ConnectionError:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, GRAPH_DB_DOWN_MESSAGE)
-    return teacher_tools.concept_coverage(hierarchy, service.chapter_coverage(db, course_id, catalog_id))
+    outline = [{"number": ch["number"], "title": ch["title"], "topics": ch["topics"]}
+               for ch in service.serialize_outline(service.get_outline(db, catalog_id))]
+    return teacher_tools.concept_coverage(hierarchy, service.chapter_coverage(db, course_id, catalog_id), outline)
 
 
 # UI→API: ConceptCoverageReport.tsx · "Download rating sheet" button → curriculumService.downloadRatingSheet
