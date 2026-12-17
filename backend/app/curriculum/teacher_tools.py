@@ -1,0 +1,66 @@
+"""Teacher conveniences over the approved concept hierarchy: a coverage report (what is missing) and a rating
+sheet (a CSV the teacher fills in to measure concept quality). Pure functions over the hierarchy structure
+returned by `neo4j_service.get_catalog_hierarchy`, so they cost no AI calls and are easy to test."""
+import csv
+import io
+from typing import Any, Dict, List
+
+
+def concept_coverage(hierarchy: List[Dict[str, Any]], text_coverage: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Per outline chapter: concepts, topics with none, concepts lacking a book passage, and whether the chapter
+    has usable uploaded text. `text_coverage` is `service.chapter_coverage` output ({number, ready, ...})."""
+    ready = {c["number"]: bool(c.get("ready")) for c in text_coverage}
+    chapters = []
+    for ch in hierarchy:
+        concepts = [c for t in ch["topics"] for c in t["concepts"]]
+        empty_topics = [t["name"] for t in ch["topics"] if not t["concepts"] and not t.get("extra")]
+        chapters.append({
+            "number": ch["number"],
+            "title": ch["title"],
+            "topic_count": len(ch["topics"]),
+            "concept_count": len(concepts),
+            "empty_topics": empty_topics,
+            "without_evidence": sum(1 for c in concepts if not c.get("evidence")),
+            "has_text": ready.get(ch["number"], False),
+            # what the teacher should do next for this chapter
+            "state": ("no_text" if not ready.get(ch["number"], False) and not concepts
+                      else "not_generated" if not concepts
+                      else "gaps" if empty_topics
+                      else "complete"),
+        })
+    return {
+        "chapters": chapters,
+        "totals": {
+            "chapters": len(chapters),
+            "complete": sum(1 for c in chapters if c["state"] == "complete"),
+            "concepts": sum(c["concept_count"] for c in chapters),
+            "empty_topics": sum(len(c["empty_topics"]) for c in chapters),
+            "without_evidence": sum(c["without_evidence"] for c in chapters),
+        },
+    }
+
+
+RATING_COLUMNS = ["Chapter", "Topic", "Concept", "What the chapter says", "From the book",
+                  "Rating (correct / wrong / unclear)", "Notes"]
+
+
+def _safe(cell: Any) -> str:
+    """Stops a spreadsheet treating text as a formula (a cell starting with = + - @)."""
+    text = " ".join(str(cell or "").split())
+    return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+
+
+def rating_sheet_csv(hierarchy: List[Dict[str, Any]]) -> str:
+    """One row per concept (in outline order) with empty Rating/Notes columns for the teacher to fill in.
+    A leading BOM makes Excel read it as UTF-8."""
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(RATING_COLUMNS)
+    for ch in hierarchy:
+        for t in ch["topics"]:
+            for c in t["concepts"]:
+                writer.writerow([
+                    _safe(f"{ch['number']}. {ch['title']}"), _safe(t["name"]), _safe(c["name"]),
+                    _safe(c.get("chapter_summary")), _safe(c.get("evidence")), "", "",
+                ])
+    return "﻿" + buf.getvalue()

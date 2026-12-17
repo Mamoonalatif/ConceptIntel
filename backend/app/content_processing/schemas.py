@@ -69,6 +69,10 @@ class ChapterContextItem(BaseModel):
     learning_outcomes: str = ""
     adds_nothing: bool = False
     linked_existing: bool = False  # concept already existed (graph or earlier chapter)
+    # Verbatim passage of the uploaded book text this context was drawn from (found by text search, never
+    # written by the model), so a reviewer can check the concept against its source. "" = no clear passage.
+    evidence: str = ""
+    evidence_section: str = ""
 
 
 # Allowed typed relations between concepts (besides PREREQUISITE, which has its own field on a concept).

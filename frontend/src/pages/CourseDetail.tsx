@@ -35,6 +35,8 @@ import {
 } from 'lucide-react';
 import { EmptyStateIllustration } from '../components/illustrations';
 import { FoxSpinner } from '../components/FoxSpinner';
+import { ConceptEvidence } from '../components/ConceptEvidence';
+import { ConceptCoverageReport } from '../components/ConceptCoverageReport';
 
 // The course page's sections. Declared once, outside the component, so the tab bar
 // and the panel conditions can never drift apart. teacherOnly sections are filtered
@@ -155,6 +157,8 @@ const CourseDetail: React.FC = () => {
   const [reviewNotes, setReviewNotes] = useState('');
   // Concept names the teacher dropped from the proposal during review.
   const [removedConcepts, setRemovedConcepts] = useState<Set<string>>(new Set());
+  const [conceptSearch, setConceptSearch] = useState('');
+  const [onlyNoPassage, setOnlyNoPassage] = useState(false);
   // Teacher's decision per "extra" topic (in the book but not the outline), keyed "chapter|topic":
   // keep it (optionally renamed) or merge its concepts into one of the chapter's outline topics.
   // Whether the outline is approved: then chapter-based generation (step 3 above) is THE way to generate, and the
@@ -1075,6 +1079,7 @@ const CourseDetail: React.FC = () => {
               onOutlineStatus={(st) => setOutlineApproved(st === 'Approved')}
             />
             <ChapterHierarchyTree courseId={idNum} refreshKey={pipelineJobs.length + (latestJob?.status === 'Merged' ? 1 : 0)} />
+            <ConceptCoverageReport courseId={idNum} refreshKey={pipelineJobs.length + (latestJob?.status === 'Merged' ? 1 : 0)} onCleared={() => fetchData(true)} />
           </>
         )}
 
@@ -1287,7 +1292,44 @@ const CourseDetail: React.FC = () => {
                 </details>
               )}
 
-              {reviewRevision.diff.concepts.map((concept, i) => (
+              {(() => {
+                const ctxs = reviewRevision.diff.chapter_contexts || [];
+                const hasPassage = (name: string) => ctxs.some((c) => c.concept_name === name && c.evidence);
+                const shown = reviewRevision.diff.concepts.filter((c) =>
+                  c.name.toLowerCase().includes(conceptSearch.trim().toLowerCase()) && (!onlyNoPassage || !hasPassage(c.name)));
+                const noPassage = reviewRevision.diff.concepts.filter((c) => !hasPassage(c.name)).length;
+                return (
+                  <div className="flex items-center gap-2 flex-wrap text-[12px]">
+                    <input value={conceptSearch} onChange={(e) => setConceptSearch(e.target.value)} placeholder="Search concepts…"
+                      className="px-2.5 py-1.5 rounded-lg border border-border bg-background text-text-primary w-48" />
+                    {ctxs.length > 0 && (
+                      <label className="inline-flex items-center gap-1.5 text-text-secondary">
+                        <input type="checkbox" checked={onlyNoPassage} onChange={(e) => setOnlyNoPassage(e.target.checked)} />
+                        Only without a book passage ({noPassage})
+                      </label>
+                    )}
+                    <span className="text-text-muted">Showing {shown.length} of {reviewRevision.diff.concepts.length}</span>
+                    {shown.length > 0 && shown.length < reviewRevision.diff.concepts.length && (
+                      <button type="button" className="font-semibold text-text-muted hover:text-rose-500 underline"
+                        onClick={() => setRemovedConcepts((prev) => new Set([...prev, ...shown.map((c) => c.name)]))}>
+                        Remove all shown
+                      </button>
+                    )}
+                    {removedConcepts.size > 0 && (
+                      <button type="button" className="font-semibold text-text-muted hover:text-text-primary underline"
+                        onClick={() => setRemovedConcepts(new Set())}>
+                        Restore all ({removedConcepts.size} removed)
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {reviewRevision.diff.concepts.filter((c) => {
+                const ctxs = reviewRevision.diff.chapter_contexts || [];
+                const has = ctxs.some((x) => x.concept_name === c.name && x.evidence);
+                return c.name.toLowerCase().includes(conceptSearch.trim().toLowerCase()) && (!onlyNoPassage || !has);
+              }).map((concept, i) => (
                 <div key={i} className={`bg-background border border-border rounded-xl p-4 ${removedConcepts.has(concept.name) ? 'opacity-50' : ''}`}>
                   <div className="flex items-center justify-between gap-2">
                     <p className={`font-semibold text-text-primary text-sm ${removedConcepts.has(concept.name) ? 'line-through' : ''}`}>{concept.name}</p>
@@ -1311,6 +1353,7 @@ const CourseDetail: React.FC = () => {
                   </div>
                   <p className="text-text-secondary text-xs mt-1.5">{concept.description}</p>
                   <p className="text-text-muted text-[12px] mt-1.5 italic">{concept.learning_outcomes}</p>
+                  <ConceptEvidence conceptName={concept.name} contexts={reviewRevision.diff.chapter_contexts} />
                   <div className="flex items-center justify-between mt-2 text-[12px] text-text-muted">
                     <span>Importance: {concept.importance_score}/10</span>
                     {concept.prerequisites.length > 0 && (

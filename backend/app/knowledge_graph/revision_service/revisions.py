@@ -212,6 +212,7 @@ def merge_diff_into_graph(catalog_id: int, diff: GraphDiff) -> None:
         neo4j_service.upsert_chapter_contexts_bulk(
             catalog_id,
             [{"concept_name": c.concept_name, "chapter_number": c.chapter_number, "summary": c.summary,
-              "learning_outcomes": c.learning_outcomes, "adds_nothing": c.adds_nothing}
+              "learning_outcomes": c.learning_outcomes, "adds_nothing": c.adds_nothing,
+              "evidence": c.evidence, "evidence_section": c.evidence_section}
              for c in diff.chapter_contexts],
         )

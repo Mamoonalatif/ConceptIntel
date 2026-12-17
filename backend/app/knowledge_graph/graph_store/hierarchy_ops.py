@@ -75,7 +75,8 @@ class ChapterHierarchyMixin:
             MATCH (ch:Chapter {catalog_id: $catalog_id, number: row.chapter_number})
             MERGE (cc:ChapterContext {catalog_id: $catalog_id, concept_name: row.concept_name, chapter_number: row.chapter_number})
             SET cc.summary = row.summary, cc.learning_outcomes = row.learning_outcomes,
-                cc.adds_nothing = row.adds_nothing
+                cc.adds_nothing = row.adds_nothing,
+                cc.evidence = coalesce(row.evidence, ''), cc.evidence_section = coalesce(row.evidence_section, '')
             MERGE (c)-[:IN_CHAPTER]->(cc)
             MERGE (cc)-[:OF_CHAPTER]->(ch)
             """,
@@ -94,7 +95,8 @@ class ChapterHierarchyMixin:
             WHERE $names IS NULL OR cc.concept_name IN $names
             RETURN cc.concept_name AS concept_name, cc.chapter_number AS chapter_number,
                    cc.summary AS summary, cc.learning_outcomes AS learning_outcomes,
-                   cc.adds_nothing AS adds_nothing
+                   cc.adds_nothing AS adds_nothing, cc.evidence AS evidence,
+                   cc.evidence_section AS evidence_section
             ORDER BY cc.concept_name, cc.chapter_number
             """,
             {"catalog_id": catalog_id, "names": concept_names},
@@ -116,7 +118,8 @@ class ChapterHierarchyMixin:
             OPTIONAL MATCH (c)-[:IN_CHAPTER]->(cc:ChapterContext {chapter_number: ch.number})
             RETURN ch.number AS chapter_number, ch.title AS chapter_title,
                    t.name AS topic, t.extra AS topic_extra, c.id AS concept_id, c.name AS concept_name,
-                   cc.summary AS summary, cc.adds_nothing AS adds_nothing
+                   cc.summary AS summary, cc.adds_nothing AS adds_nothing,
+                   cc.evidence AS evidence, cc.evidence_section AS evidence_section
             ORDER BY ch.number
             """,
             {"catalog_id": catalog_id},
@@ -134,6 +137,7 @@ class ChapterHierarchyMixin:
                 topic["concepts"].append({
                     "id": r["concept_id"], "name": r["concept_name"],
                     "chapter_summary": r["summary"] or "", "adds_nothing": bool(r["adds_nothing"]),
+                    "evidence": r.get("evidence") or "", "evidence_section": r.get("evidence_section") or "",
                 })
         return [
             {"number": ch["number"], "title": ch["title"], "topics": list(ch["topics"].values())}
@@ -155,7 +159,8 @@ class ChapterHierarchyMixin:
             WHERE $chapters IS NULL OR cc.chapter_number IN $chapters
             RETURN c.name AS name, c.description AS description,
                    collect({chapter_number: cc.chapter_number, summary: cc.summary,
-                            learning_outcomes: cc.learning_outcomes, adds_nothing: cc.adds_nothing}) AS contexts
+                            learning_outcomes: cc.learning_outcomes, adds_nothing: cc.adds_nothing,
+                            evidence: cc.evidence, evidence_section: cc.evidence_section}) AS contexts
             """,
             {"catalog_id": catalog_id, "node_id": node_id, "chapters": chapter_numbers},
         )

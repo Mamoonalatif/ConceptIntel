@@ -1305,6 +1305,16 @@
       "title": "Concept Name",
       "type": "string"
      },
+     "evidence": {
+      "default": "",
+      "title": "Evidence",
+      "type": "string"
+     },
+     "evidence_section": {
+      "default": "",
+      "title": "Evidence Section",
+      "type": "string"
+     },
      "learning_outcomes": {
       "default": "",
       "title": "Learning Outcomes",
@@ -18637,6 +18647,52 @@
     ]
    }
   },
+  "/api/curriculum/{course_id}/concept-coverage": {
+   "get": {
+    "description": "What the approved graph still lacks, per outline chapter (topics with no concepts, chapters with no\nconcepts yet, concepts with no book passage). Read-only; no AI calls.",
+    "operationId": "get_concept_coverage_api_curriculum__course_id__concept_coverage_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Get Concept Coverage",
+    "tags": [
+     "Curriculum"
+    ]
+   }
+  },
   "/api/curriculum/{course_id}/coverage": {
    "get": {
     "description": "Per chapter: uploaded files, whether the chapter was located, and whether it is `ready`.",
@@ -18678,6 +18734,52 @@
      }
     ],
     "summary": "Get Coverage",
+    "tags": [
+     "Curriculum"
+    ]
+   }
+  },
+  "/api/curriculum/{course_id}/failed-runs": {
+   "delete": {
+    "description": "Removes this course's runs that FAILED (they produced nothing) so the page stops listing them. Runs that\nare active, awaiting review, merged or rejected, and any run that has a revision, are never touched.",
+    "operationId": "clear_failed_runs_api_curriculum__course_id__failed_runs_delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Clear Failed Runs",
     "tags": [
      "Curriculum"
     ]
@@ -18972,6 +19074,52 @@
      }
     ],
     "summary": "Generate Outline",
+    "tags": [
+     "Curriculum"
+    ]
+   }
+  },
+  "/api/curriculum/{course_id}/rating-sheet.csv": {
+   "get": {
+    "description": "A CSV of every approved concept with blank rating columns, for measuring how good the concepts are.",
+    "operationId": "download_rating_sheet_api_curriculum__course_id__rating_sheet_csv_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Download Rating Sheet",
     "tags": [
      "Curriculum"
     ]

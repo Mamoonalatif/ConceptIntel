@@ -19,6 +19,11 @@ Concepts are never created for a chapter that has no uploaded text, and topics a
 never created at all - they come from the outline.
 """
 import difflib
+import hashlib
+import json
+import os
+import re
+import tempfile
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
@@ -38,6 +43,10 @@ from app.rag.chunking import chunk_document
 logger = logging.getLogger("conceptintel.curriculum.hierarchy")
 
 MAX_NOTES_CHARS = 1200
+# Concept extraction needs paragraphs of context, not the 450-token retrieval-sized pieces: with those a
+# 150k-character chapter took ~115 AI calls. ~1200 tokens needs well under half the calls, and keeps each reply short enough not to time out.
+EXTRACT_CHUNK_TOKENS = 1200
+EXTRACT_MIN_CHUNK_TOKENS = 400
 DELTA_BATCH_SIZE = 12
 
 EXTRACT_PROMPT = """You are a senior curriculum architect extracting the concepts taught in ONE chapter of the course "{course_name}".
@@ -146,6 +155,8 @@ def _merge_chunk_results(chunk_results: List[Dict[str, Any]], topics: List[str])
                 merged[key] = dict(c, topic=topic, extra_topic=extra, chapter_notes=notes)
                 continue
             m = merged[key]
+            if not m.get("evidence") and c.get("evidence"):
+                m["evidence"], m["evidence_section"] = c["evidence"], c.get("evidence_section", "")
             if len(c.get("description") or "") > len(m.get("description") or ""):
                 m["description"] = c["description"]
             if notes and notes.lower() not in (m.get("chapter_notes") or "").lower():
@@ -166,6 +177,86 @@ def _merge_chunk_results(chunk_results: List[Dict[str, Any]], topics: List[str])
     return out
 
 
+# A run is hundreds of AI calls over hours; if it dies late, the finished calls are reused on the next try.
+# Keyed on the exact prompt + chunk text, so any change to either misses the cache. Lives in the OS temp dir.
+_CACHE_DIR = os.path.join(tempfile.gettempdir(), "conceptintel_extraction_cache")
+
+
+def _cache_path(system: str, chunk_text: str) -> str:
+    key = hashlib.sha256((system + "\x00" + chunk_text).encode("utf-8")).hexdigest()
+    return os.path.join(_CACHE_DIR, key + ".json")
+
+
+def _cache_read(path: str):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) and isinstance(data.get("concepts"), list) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _cache_write(path: str, data: Dict[str, Any]) -> None:
+    try:
+        os.makedirs(_CACHE_DIR, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    except OSError:
+        pass
+
+
+def _text(value: Any, limit: int) -> str:
+    """Models sometimes return a list where a string was asked for (e.g. several learning outcomes)."""
+    if isinstance(value, (list, tuple)):
+        value = "; ".join(str(v).strip() for v in value if str(v).strip())
+    return str(value or "")[:limit]
+
+
+def _score(value: Any) -> int:
+    try:
+        return max(1, min(10, int(float(value))))
+    except (TypeError, ValueError):
+        return 5
+
+
+MAX_EVIDENCE_CHARS = 450
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n{2,}")
+_WORD = re.compile(r"[a-z0-9_+#]{3,}")
+
+
+def find_evidence(chunk_text: str, name: str, notes: str = "", description: str = "") -> str:
+    """The passage of `chunk_text` a concept was drawn from, copied verbatim (no AI, no cost).
+
+    First choice: the sentence that mentions the concept's name, plus the one after it. Otherwise the
+    two-sentence window sharing the most words with the model's notes/description - only if it shares enough
+    to be a real match. Returns "" rather than a doubtful passage: no evidence beats made-up evidence."""
+    sentences = [s.strip() for s in _SENTENCE_SPLIT.split(chunk_text or "") if s and s.strip()]
+    if not sentences:
+        return ""
+    needle = " ".join((name or "").lower().split())
+    best = -1
+    if needle:
+        for i, s in enumerate(sentences):
+            if needle in " ".join(s.lower().split()):
+                best = i
+                break
+    if best < 0:
+        wanted = set(_WORD.findall(f"{notes} {description}".lower())) - set(_WORD.findall("the and for with that this from are was has have which can will".lower()))
+        if len(wanted) >= 4:
+            top, top_score = -1, 0
+            for i in range(len(sentences)):
+                window = " ".join(sentences[i:i + 2]).lower()
+                score = len(wanted & set(_WORD.findall(window)))
+                if score > top_score:
+                    top, top_score = i, score
+            if top >= 0 and top_score >= max(4, int(len(wanted) * 0.4)):
+                best = top
+    if best < 0:
+        return ""
+    passage = " ".join(sentences[best:best + 2])
+    return passage[:MAX_EVIDENCE_CHARS].rstrip()
+
+
 @trace_ai_call("chapter-concept-extraction")
 def extract_chapter_concepts(
     chapter: Dict[str, Any], text: str, course_name: str, existing_names: List[str],
@@ -178,7 +269,7 @@ def extract_chapter_concepts(
     topics: List[str] = list(chapter.get("topics") or []) or [chapter["title"]]
     known = list(existing_names)
     chunk_results = []
-    for chunk in chunk_document(text):
+    for chunk in chunk_document(text, target_tokens=EXTRACT_CHUNK_TOKENS, min_tokens=EXTRACT_MIN_CHUNK_TOKENS):
         existing_block = ""
         if known:
             names = "\n".join(f"- {n}" for n in known[:150])
@@ -191,8 +282,18 @@ def extract_chapter_concepts(
             course_name=course_name, number=chapter["number"], title=chapter["title"],
             topics="\n".join(f"- {t}" for t in topics), existing_block=existing_block,
         )
-        raw = llm(system, f"Chapter text:\n\n{chunk.text}")
-        cleaned = _sanitize_extraction(raw if isinstance(raw, dict) else {})
+        cache_file = _cache_path(system, chunk.text)
+        cleaned = _cache_read(cache_file)
+        if cleaned is None:
+            raw = llm(system, f"Chapter text:\n\n{chunk.text}")
+            cleaned = _sanitize_extraction(raw if isinstance(raw, dict) else {})
+            _cache_write(cache_file, cleaned)
+        # Source passages are found locally (not cached, not an AI call), so old cached extractions get them too.
+        cleaned = dict(cleaned, concepts=[
+            dict(c, evidence=find_evidence(chunk.text, c["name"], c.get("chapter_notes") or "", c.get("description") or ""),
+                 evidence_section=(chunk.section_heading or "")[:120])
+            for c in cleaned["concepts"]
+        ])
         chunk_results.append(cleaned)
         for c in cleaned["concepts"]:
             if c["name"] not in known:
@@ -343,10 +444,10 @@ def build_hierarchy_diff(
             if target is None:
                 new_items[canonical] = ConceptDiffItem(
                     name=canonical,
-                    description=(cand.get("description") or "")[:500],
+                    description=_text(cand.get("description"), 500),
                     difficulty=cand.get("difficulty") or "Medium",
-                    importance_score=cand.get("importance_score") or 5,
-                    learning_outcomes=(cand.get("learning_outcomes") or "")[:300],
+                    importance_score=_score(cand.get("importance_score")),
+                    learning_outcomes=_text(cand.get("learning_outcomes"), 300),
                     prerequisites=[],
                     is_new=True,
                 )
@@ -366,14 +467,18 @@ def build_hierarchy_diff(
             if target is None:
                 contexts[(canonical, number)] = ChapterContextItem(
                     concept_name=canonical, chapter_number=number,
-                    summary=notes or (cand.get("description") or ""),
-                    learning_outcomes=(cand.get("learning_outcomes") or "")[:300],
+                    summary=notes or _text(cand.get("description"), 500),
+                    learning_outcomes=_text(cand.get("learning_outcomes"), 300),
                     adds_nothing=False, linked_existing=False,
+                    evidence=_text(cand.get("evidence"), MAX_EVIDENCE_CHARS),
+                    evidence_section=_text(cand.get("evidence_section"), 120),
                 )
             else:
                 contexts[(canonical, number)] = ChapterContextItem(
                     concept_name=canonical, chapter_number=number, summary="", adds_nothing=True,
                     linked_existing=True,
+                    evidence=_text(cand.get("evidence"), MAX_EVIDENCE_CHARS),
+                    evidence_section=_text(cand.get("evidence_section"), 120),
                 )
                 if notes:
                     delta_jobs.append({

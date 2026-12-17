@@ -61,6 +61,15 @@ export const ChapterHierarchyTree: React.FC<{ courseId: number; refreshKey?: num
                               {c.adds_nothing && (
                                 <span className="ml-2 text-[11px] text-text-muted">(reused, nothing new in this chapter)</span>
                               )}
+                              {c.evidence && (
+                                <details className="ml-3">
+                                  <summary className="text-[11px] text-text-muted cursor-pointer hover:text-text-primary">From the book</summary>
+                                  <blockquote className="text-[12px] text-text-secondary border-l-2 border-border pl-2.5 mt-1">
+                                    {c.evidence_section && <span className="block text-[11px] text-text-muted">{c.evidence_section}</span>}
+                                    “{c.evidence}”
+                                  </blockquote>
+                                </details>
+                              )}
                             </li>
                           ))}
                         </ul>

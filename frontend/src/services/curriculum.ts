@@ -38,6 +38,25 @@ export interface HierarchyConcept {
   chapter_summary: string;
   /** True when the chapter re-uses the concept without adding anything new. */
   adds_nothing: boolean;
+  /** Verbatim book passage this chapter's context came from ('' when none was found). */
+  evidence?: string;
+  evidence_section?: string;
+}
+
+export interface ConceptCoverageChapter {
+  number: number;
+  title: string;
+  topic_count: number;
+  concept_count: number;
+  empty_topics: string[];
+  without_evidence: number;
+  has_text: boolean;
+  state: 'no_text' | 'not_generated' | 'gaps' | 'complete';
+}
+
+export interface ConceptCoverage {
+  chapters: ConceptCoverageChapter[];
+  totals: { chapters: number; complete: number; concepts: number; empty_topics: number; without_evidence: number };
 }
 
 export interface HierarchyChapter {
@@ -105,6 +124,26 @@ export const curriculumService = {
   },
   getHierarchy: async (courseId: number): Promise<{ chapters: HierarchyChapter[] }> => {
     const res = await api.get(`/curriculum/${courseId}/hierarchy`);
+    return res.data;
+  },
+  // What the approved graph still lacks, per chapter (read-only, no AI).
+  getConceptCoverage: async (courseId: number): Promise<ConceptCoverage> => {
+    const res = await api.get(`/curriculum/${courseId}/concept-coverage`);
+    return res.data;
+  },
+  // CSV of every approved concept with blank rating columns; saved through the browser.
+  downloadRatingSheet: async (courseId: number): Promise<void> => {
+    const res = await api.get(`/curriculum/${courseId}/rating-sheet.csv`, { responseType: 'blob', cache: false } as any);
+    const url = URL.createObjectURL(res.data);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `concept-rating-sheet-course-${courseId}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+  // Deletes this course's failed runs (they produced nothing). Returns how many were removed.
+  clearFailedRuns: async (courseId: number): Promise<{ removed: number }> => {
+    const res = await api.delete(`/curriculum/${courseId}/failed-runs`);
     return res.data;
   },
 };

@@ -22,6 +22,15 @@ export interface GraphDiff {
   chapters?: DiffChapter[];
   topic_links?: DiffTopicLink[];
   relations?: Array<{ source: string; target: string; type: string }>;
+  chapter_contexts?: DiffChapterContext[];
+}
+
+// What one chapter says about one concept, with the verbatim book passage it came from (may be empty).
+export interface DiffChapterContext {
+  concept_name: string;
+  chapter_number: number;
+  evidence?: string;
+  evidence_section?: string;
 }
 
 export type ConceptRelationType = 'PART_OF' | 'EXAMPLE_OF' | 'CONTRASTS_WITH' | 'RELATED_TO';

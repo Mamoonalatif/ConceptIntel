@@ -4,17 +4,17 @@
 import logging
 from typing import List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, defer
 
 from app.auth.routes import get_current_teacher, get_current_user
 from app.courses.access import assert_course_access
-from app.curriculum import service
+from app.curriculum import service, teacher_tools
 from app.curriculum.outline_parser import parse_outline_structure, sanitize_structure
 from app.curriculum.runner import run_hierarchy_job
 from app.database.connection import get_db
-from app.database.models import Course, GraphBuildJob, GraphBuildJobChapter, UploadedFile, User
+from app.database.models import Course, GraphBuildJob, GraphBuildJobChapter, GraphRevision, UploadedFile, User
 from app.knowledge_graph.services import neo4j_service
 
 logger = logging.getLogger("conceptintel.curriculum")
@@ -240,6 +240,13 @@ def get_coverage(course_id: int, background_tasks: BackgroundTasks, db: Session 
     return {"chapters": chapters}
 
 
+GRAPH_DB_DOWN_MESSAGE = (
+    "The concept graph database (Neo4j) can't be reached right now, so nothing was started. "
+    "Your uploaded files and chapter assignments are safe. Check your internet connection and try "
+    "again in a minute; if it keeps happening, the free Neo4j instance may be paused."
+)
+
+
 # UI→API: CurriculumPanel.tsx · "Generate concepts for" button (handleGenerate) → curriculumService.generate
 @router.post("/{course_id}/generate", status_code=status.HTTP_202_ACCEPTED)
 def generate_concepts(course_id: int, body: GenerateIn, background_tasks: BackgroundTasks,
@@ -249,6 +256,11 @@ def generate_concepts(course_id: int, body: GenerateIn, background_tasks: Backgr
     course = _teacher_course(db, course_id, teacher)
     catalog_id = _catalog_id(course)
     chapters = service.validate_generation_request(db, course_id, catalog_id, body.chapter_ids)
+
+    # A run reads the existing graph before spending any AI calls. Check that now, so an unreachable
+    # graph database gives an instant, readable answer instead of a failed job a minute later.
+    if not neo4j_service.is_available():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, GRAPH_DB_DOWN_MESSAGE)
 
     active = db.query(GraphBuildJob).filter(
         GraphBuildJob.course_id == course_id, GraphBuildJob.status.in_(NON_TERMINAL_STATUSES)).first()
@@ -288,5 +300,52 @@ def get_hierarchy(course_id: int, db: Session = Depends(get_db), user: User = De
         return {"chapters": []}
     try:
         return {"chapters": neo4j_service.get_catalog_hierarchy(course.catalog_id, strict=True)}
-    except ConnectionError as e:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(e))
+    except ConnectionError:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, GRAPH_DB_DOWN_MESSAGE)
+
+
+# UI→API: ConceptCoverageReport.tsx · (module level)() → curriculumService.getConceptCoverage
+@router.get("/{course_id}/concept-coverage")
+def get_concept_coverage(course_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
+    """What the approved graph still lacks, per outline chapter (topics with no concepts, chapters with no
+    concepts yet, concepts with no book passage). Read-only; no AI calls."""
+    course = _teacher_course(db, course_id, teacher)
+    catalog_id = _catalog_id(course)
+    try:
+        hierarchy = neo4j_service.get_catalog_hierarchy(catalog_id, strict=True)
+    except ConnectionError:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, GRAPH_DB_DOWN_MESSAGE)
+    return teacher_tools.concept_coverage(hierarchy, service.chapter_coverage(db, course_id, catalog_id))
+
+
+# UI→API: ConceptCoverageReport.tsx · "Download rating sheet" button → curriculumService.downloadRatingSheet
+@router.get("/{course_id}/rating-sheet.csv")
+def download_rating_sheet(course_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
+    """A CSV of every approved concept with blank rating columns, for measuring how good the concepts are."""
+    course = _teacher_course(db, course_id, teacher)
+    try:
+        hierarchy = neo4j_service.get_catalog_hierarchy(_catalog_id(course), strict=True)
+    except ConnectionError:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, GRAPH_DB_DOWN_MESSAGE)
+    return Response(
+        teacher_tools.rating_sheet_csv(hierarchy), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="concept-rating-sheet-course-{course_id}.csv"'},
+    )
+
+
+# UI→API: ConceptCoverageReport.tsx · "Clear failed runs" button → curriculumService.clearFailedRuns
+@router.delete("/{course_id}/failed-runs")
+def clear_failed_runs(course_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
+    """Removes this course's runs that FAILED (they produced nothing) so the page stops listing them. Runs that
+    are active, awaiting review, merged or rejected, and any run that has a revision, are never touched."""
+    _teacher_course(db, course_id, teacher)
+    has_revision = db.query(GraphRevision.job_id)
+    jobs = db.query(GraphBuildJob).filter(
+        GraphBuildJob.course_id == course_id, GraphBuildJob.status == "Failed",
+        ~GraphBuildJob.id.in_(has_revision)).all()
+    ids = [j.id for j in jobs]
+    if ids:
+        db.query(GraphBuildJobChapter).filter(GraphBuildJobChapter.job_id.in_(ids)).delete(synchronize_session=False)
+        db.query(GraphBuildJob).filter(GraphBuildJob.id.in_(ids)).delete(synchronize_session=False)
+        db.commit()
+    return {"removed": len(ids)}

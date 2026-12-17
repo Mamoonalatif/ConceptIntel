@@ -15,6 +15,7 @@ import {
   Sparkles, ThumbsUp, ThumbsDown, RefreshCw, BookOpen,
 } from 'lucide-react';
 import { EmptyStateIllustration } from '../components/illustrations';
+import { ConceptEvidence } from '../components/ConceptEvidence';
 
 // Shape of a course as returned by the courses API (only the fields this page uses).
 interface CourseInstance {
@@ -487,6 +488,7 @@ const CourseCoordinatorDashboard: React.FC = () => {
                   </div>
                   <p className="text-text-secondary text-xs mt-1.5">{concept.description}</p>
                   <p className="text-text-muted text-[12px] mt-1.5 italic">{concept.learning_outcomes}</p>
+                  <ConceptEvidence conceptName={concept.name} contexts={reviewRevision.diff.chapter_contexts} />
                   <div className="flex items-center justify-between mt-2 text-[12px] text-text-muted">
                     <span>Importance: {concept.importance_score}/10</span>
                     {concept.prerequisites.length > 0 && (
