@@ -3,7 +3,7 @@
 // programs CRUD, teacher access requests and activity logs. All data comes from the
 // admin APIs; most updates are applied optimistically to local state for instant feedback.
 import React, { useState, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { adminService, programService, programCoordinatorService } from '../services/api';
 import { apiErrorMessage } from '../lib/apiError';
 import { AppShell, type NavItem } from '../components/AppShell';
@@ -103,6 +103,7 @@ const FULL_NAME_PATTERN = /^[A-Za-z]+(?: [A-Za-z]+)*$/;
 // Page component; owns all state for every section.
 const AdminDashboard: React.FC = () => {
   const location = useLocation();
+  const navigate = useNavigate();
   // Arriving from another page's sidebar (see lib/roleNav.ts) passes which
   // section to land on via router state, so the sidebar's admin links work
   // the same from anywhere, not just from this dashboard itself.
@@ -652,7 +653,7 @@ const AdminDashboard: React.FC = () => {
       ) : undefined,
     },
     { key: 'logs', label: 'Activity Logs', icon: Download, active: activeSection === 'logs', onClick: () => setActiveSection('logs') },
-    { key: 'model-comparison', label: 'Model Comparison', icon: FlaskConical, href: '/admin/model-comparison' },
+    { key: 'model-comparison', label: 'Model Comparison', icon: FlaskConical, onClick: () => navigate('/admin/model-comparison') },
   ];
 
   return (
