@@ -11,17 +11,21 @@ diagnosis must be explainable ("A is weak, B depends on A"), not a model's guess
 """
 from typing import Dict, List, Optional, Tuple
 
+from app.core import depth as depth_rules
+
 WEAK = 65.0       # same threshold as the revision plan (adaptive_engine.service)
 STRUGGLING = 40.0
 MAX_DEPTH = 4
 
 
-def status_for(score: Optional[float]) -> str:
+def status_for(score: Optional[float], depth: Optional[str] = None) -> str:
+    """untested / struggling / developing / solid. The cut-offs follow how deeply the course teaches the concept
+    (an Intro concept is solid sooner, a Detailed one later); no depth means the usual Core cut-offs."""
     if score is None:
         return "untested"
-    if score < STRUGGLING:
+    if score < (STRUGGLING if depth is None else depth_rules.struggling_at(depth)):
         return "struggling"
-    if score < WEAK:
+    if score < (WEAK if depth is None else depth_rules.solid_at(depth)):
         return "developing"
     return "solid"
 
@@ -51,7 +55,11 @@ def _ancestors(parents: Dict[str, List[str]], node: str) -> List[Tuple[str, int]
 def diagnose_gaps(nodes: List[dict], edges: List[dict], mastery: Dict[str, Tuple[float, int]]) -> List[dict]:
     """mastery: concept_node_id -> (score, evidence_count). One diagnosis per weak concept."""
     names = {n["id"]: n.get("name") or n["id"] for n in nodes}
+    depth_of = {n["id"]: n.get("depth") for n in nodes}
     parents = _parents(edges)
+
+    def weak_at(i: str) -> float:
+        return WEAK if depth_of.get(i) is None else depth_rules.solid_at(depth_of[i])
 
     def score_of(i: str) -> Optional[float]:
         m = mastery.get(i)
@@ -59,10 +67,10 @@ def diagnose_gaps(nodes: List[dict], edges: List[dict], mastery: Dict[str, Tuple
 
     out = []
     for nid, (score, evidence) in mastery.items():
-        if evidence <= 0 or score >= WEAK or nid not in names:
+        if evidence <= 0 or nid not in names or score >= weak_at(nid):
             continue
         anc = _ancestors(parents, nid)
-        weak_anc = [a for a, _ in anc if score_of(a) is not None and score_of(a) < WEAK]
+        weak_anc = [a for a, _ in anc if score_of(a) is not None and score_of(a) < weak_at(a)]
         # Root causes = weak prerequisites that have no weak prerequisite of their own: fix
         # those first, the ones above them will follow.
         weak_set = set(weak_anc)
@@ -99,7 +107,7 @@ def build_student_map(nodes: List[dict], edges: List[dict], mastery: Dict[str, T
         score = round(m[0], 1) if m and m[1] > 0 else None
         out_nodes.append({
             "id": n["id"], "name": n.get("name"), "description": n.get("description"),
-            "difficulty": n.get("difficulty"), "mastery": score, "status": status_for(score),
+            "difficulty": n.get("difficulty"), "mastery": score, "status": status_for(score, n.get("depth")), "depth": depth_rules.norm(n.get("depth")),
             "evidence_count": m[1] if m else 0, "is_root_cause": n["id"] in root_ids,
         })
     assessed = [x["mastery"] for x in out_nodes if x["mastery"] is not None]
@@ -125,7 +133,8 @@ def build_heatmap(nodes: List[dict], rows: List[Tuple[str, int, float, int]], en
     out = []
     for n in nodes:
         scores = by_concept.get(n["id"], [])
-        weak = sum(1 for s in scores if s < WEAK)
+        cut = WEAK if n.get("depth") is None else depth_rules.solid_at(n.get("depth"))
+        weak = sum(1 for s in scores if s < cut)
         out.append({
             "concept_node_id": n["id"], "concept_name": n.get("name"),
             "students_assessed": len(scores), "enrolled": enrolled,

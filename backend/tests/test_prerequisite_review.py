@@ -176,3 +176,16 @@ def test_guide_coverage_lists_topics_without_a_real_concept():
     out = guide_coverage("guide", ["While Loop", "Variables"], lambda g, n: rows)
     assert out["covered"] == [{"topic": "Loops", "concept": "While Loop"}]
     assert out["missing"] == ["Pointers", "Recursion"] and out["checked"] == 3
+
+
+def test_depth_changes_mastery_status_progress_and_prompt():
+    from app.adaptive_engine.insights import build_student_map, status_for
+    from app.core import depth
+    assert [status_for(55, d) for d in ("Intro", "Core", "Detailed")] == ["solid", "developing", "developing"]
+    assert [status_for(70, d) for d in ("Intro", "Core", "Detailed")] == ["solid", "solid", "developing"]
+    assert status_for(55) == "developing" and status_for(None, "Intro") == "untested"
+    nodes = [{"id": "a", "name": "A", "depth": "Intro"}, {"id": "b", "name": "B", "depth": "Detailed"}, {"id": "c", "name": "C"}]
+    out = build_student_map(nodes, [], {"a": (55.0, 1), "b": (70.0, 1), "c": (70.0, 1)})
+    assert {n["id"]: n["status"] for n in out["nodes"]} == {"a": "solid", "b": "developing", "c": "solid"}
+    assert depth.instruction("Core") == "" and depth.instruction(None) == "" and "INTRO" in depth.instruction("Intro")
+    assert depth.weight("Detailed") == 1.5 and depth.weight("nonsense") == 1.0

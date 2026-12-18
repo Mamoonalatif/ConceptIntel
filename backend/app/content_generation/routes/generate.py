@@ -16,7 +16,7 @@ from app.database.models import ContentGenerationJob, GeneratedContent, CLO, Use
 from app.content_generation.schemas import GenerateContentRequest, GeneratedContentOut, GenerationJobOut
 from app.content_generation import service as generation_service
 from app.content_generation.jobs import run_generation_job
-from app.content_generation.routes.common import _to_out, _resolve_target_concept, ensure_groundable
+from app.content_generation.routes.common import _to_out, _resolve_target_concept, ensure_groundable, depth_note
 from app.auth.routes import get_current_teacher
 from app.rag.retrieval import (
     retrieve_for_concept, retrieve_or_raise, format_excerpts, GroundingError, USE_MATERIAL_REQUIRED_MESSAGE,
@@ -117,6 +117,8 @@ def generate_content(
         source_text=source_text,
     )
 
+    # After retrieval (which used the plain description): tell the generator how deep the course goes.
+    description = description + depth_note(target.get("depth"))
     try:
         if payload.content_type == "flashcard":
             result = generation_service.generate_flashcards(

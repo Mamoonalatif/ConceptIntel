@@ -23,6 +23,7 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, Optional
 
+from app.core.depth import instruction as _depth_instruction
 from app.content_generation import service as generation_service
 from app.content_processing.pipeline_service import get_course_outline_text
 from app.database.connection import SessionLocal
@@ -105,12 +106,14 @@ def run_generation_job(job_id: int) -> None:
             node_id = parent["id"]
             concept_name = parent["name"]
             description = parent.get("description") or ""
+            depth = parent.get("depth")
             parent_name = parent_description = ""
             combine = False
         else:
             node_id = req["concept_node_id"]
             concept_name = node.get("name") or job.concept_name or "this concept"
             description = node.get("description") or ""
+            depth = node.get("depth")
             parent_name = parent["name"] if parent else ""
             parent_description = (parent.get("description") or "") if parent else ""
             combine = target == "combined"
@@ -178,6 +181,8 @@ def run_generation_job(job_id: int) -> None:
             source_text=source_text,
         )
 
+        # After retrieval (which used the plain description): tell the generator how deep the course goes.
+        description = description + (f"\n\n{_depth_instruction(depth)}" if _depth_instruction(depth) else "")
         try:
             if content_type == "flashcard":
                 _set_stage(db, job, f"Writing {count} flashcards")

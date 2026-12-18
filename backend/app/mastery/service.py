@@ -2,9 +2,10 @@
 a student (Assignment Evaluation today, quizzes later) and read by Gamification,
 the Adaptive Engine, and the Analytics Dashboard. See ConceptMastery/MasteryEvidence
 in app/database/models.py for why this is two tables, not one."""
-from typing import Optional
+from typing import Dict, Optional
 from sqlalchemy.orm import Session
 
+from app.core import depth as depth_rules
 from app.database.models import ConceptMastery, MasteryEvidence, Enrollment
 
 
@@ -75,7 +76,7 @@ def record_evidence(
         .first()
     )
     if enrollment is not None:
-        overall = get_course_average_progress(db, student_id, course_id)
+        overall = get_course_average_progress(db, student_id, course_id, depth_weights(catalog_id))
         if overall is not None:
             enrollment.progress = overall
 
@@ -163,11 +164,26 @@ def get_platform_mastery_heatmap(db: Session, at_risk_threshold: float = 65.0, l
     return heatmap[:limit]
 
 
-def get_course_average_progress(db: Session, student_id: int, course_id: int) -> Optional[float]:
+def depth_weights(catalog_id: Optional[int]) -> Dict[str, float]:
+    """concept_node_id -> how much it counts toward overall progress (Intro 0.5, Core 1, Detailed 1.5). Empty when the
+    graph cannot be read, which makes the average a plain one - never an error in the grading path."""
+    if not catalog_id:
+        return {}
+    try:
+        from app.knowledge_graph.services import neo4j_service
+        nodes = neo4j_service.get_catalog_graph(catalog_id).get("nodes", [])
+        return {n["id"]: depth_rules.weight(n.get("depth")) for n in nodes if n.get("id")}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def get_course_average_progress(db: Session, student_id: int, course_id: int,
+                                weights: Optional[Dict[str, float]] = None) -> Optional[float]:
     """A single 0-100 number for "how is this student doing in this course overall" -
     the value Enrollment.progress should now be reading from instead of the dead
     0.0 default. None if the student has no graded evidence yet in this course."""
     rows = get_student_mastery(db, student_id, course_id)
     if not rows:
         return None
-    return sum(r.mastery_score for r in rows) / len(rows)
+    w = [(weights or {}).get(r.concept_node_id, 1.0) for r in rows]
+    return sum(r.mastery_score * x for r, x in zip(rows, w)) / sum(w)

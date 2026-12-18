@@ -10,6 +10,7 @@ import json
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core import depth as depth_rules
 from app.database.models import GeneratedContent, CLO, Assignment
 from app.content_generation.schemas import GenerateContentRequest, GeneratedContentOut
 from app.knowledge_graph.services import neo4j_service
@@ -60,6 +61,13 @@ def _lookup_concept_node(catalog_id: int, concept_node_id: str) -> dict:
     return node
 
 
+def depth_note(depth) -> str:
+    """How deeply the course teaches the concept, as a line the generator follows (empty for Core). Added to the
+    description only AFTER course material is retrieved, so it never changes what gets retrieved."""
+    text = depth_rules.instruction(depth)
+    return f"\n\n{text}" if text else ""
+
+
 def _resolve_target_concept(catalog_id: int, payload: GenerateContentRequest) -> dict:
     """Resolve which concept(s) the material is actually about.
 
@@ -89,7 +97,7 @@ def _resolve_target_concept(catalog_id: int, payload: GenerateContentRequest) ->
         # The parent replaces the concept entirely; nothing is passed as orientation.
         return {
             "node_id": parent["id"], "name": parent["name"],
-            "description": parent.get("description") or "",
+            "description": parent.get("description") or "", "depth": parent.get("depth"),
             "parent_name": "", "parent_description": "", "combine": False,
         }
 
@@ -99,7 +107,7 @@ def _resolve_target_concept(catalog_id: int, payload: GenerateContentRequest) ->
         # mastery the material is meant to move.
         "node_id": payload.concept_node_id,
         "name": concept_name,
-        "description": concept_desc,
+        "description": concept_desc, "depth": node.get("depth"),
         "parent_name": parent["name"] if parent else "",
         "parent_description": (parent.get("description") or "") if parent else "",
         "combine": payload.target == "combined",

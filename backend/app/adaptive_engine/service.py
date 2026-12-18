@@ -17,6 +17,7 @@ inventing a new signal:
 """
 from sqlalchemy.orm import Session
 
+from app.core import depth as depth_rules
 from app.database.models import Course, GeneratedContent
 from app.mastery import service as mastery_service
 from app.knowledge_graph.services import neo4j_service
@@ -36,11 +37,18 @@ def build_revision_plan(db: Session, student_id: int, course_id: int, course: Co
     """Build the ordered revision plan: find weak concepts, flag foundational ones via the
     graph's prerequisite edges, attach approved materials, and sort (foundational first,
     then lowest mastery). Returns a dict matching RevisionPlanOut."""
-    overall_progress = mastery_service.get_course_average_progress(db, student_id, course_id)
+    overall_progress = mastery_service.get_course_average_progress(
+        db, student_id, course_id, mastery_service.depth_weights(course.catalog_id))
 
+    # Fetch up to the strictest cut-off (Detailed), then keep each concept only if it is below ITS cut-off.
     weak_concepts = mastery_service.get_weakest_concepts(
-        db, student_id, course_id, limit=50, threshold=WEAK_MASTERY_THRESHOLD,
+        db, student_id, course_id, limit=50, threshold=max(depth_rules.SOLID_AT.values()),
     )
+    depth_of: dict = {}
+    if course.catalog_id:
+        depth_of = {n.get("id"): n.get("depth") for n in neo4j_service.get_catalog_graph(course.catalog_id).get("nodes", [])}
+    weak_concepts = [c for c in weak_concepts if c.mastery_score < (
+        WEAK_MASTERY_THRESHOLD if c.concept_node_id not in depth_of else depth_rules.solid_at(depth_of[c.concept_node_id]))]
     if not weak_concepts:
         return {"course_id": course_id, "overall_progress": overall_progress, "plan": []}
 
@@ -85,7 +93,8 @@ def build_revision_plan(db: Session, student_id: int, course_id: int, course: Co
         elif concept.mastery_score < 40:
             reason = f"Significant gap - current mastery is only {round(concept.mastery_score)}/100."
         else:
-            reason = f"Below target mastery ({round(concept.mastery_score)}/100, target {int(WEAK_MASTERY_THRESHOLD)}+)."
+            target = int(depth_rules.solid_at(depth_of[concept.concept_node_id])) if concept.concept_node_id in depth_of else int(WEAK_MASTERY_THRESHOLD)
+            reason = f"Below target mastery ({round(concept.mastery_score)}/100, target {target}+)."
 
         materials = approved_by_concept.get(concept.concept_node_id, [])
         plan_items.append({

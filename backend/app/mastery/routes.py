@@ -29,7 +29,9 @@ def get_my_mastery(
     results = []
     for enr in enrollments:
         rows = mastery_service.get_student_mastery(db, current_student.id, enr.course_id)
-        overall = mastery_service.get_course_average_progress(db, current_student.id, enr.course_id)
+        catalog_id = db.query(Course.catalog_id).filter(Course.id == enr.course_id).scalar()
+        overall = mastery_service.get_course_average_progress(
+            db, current_student.id, enr.course_id, mastery_service.depth_weights(catalog_id))
         results.append(MyMasterySummary(
             course_id=enr.course_id,
             course_name=enr.course.name if enr.course else "Unknown",
