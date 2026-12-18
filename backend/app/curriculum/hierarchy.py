@@ -540,7 +540,10 @@ in the batch return:
 - "kind_of": the broader concept this is a kind or example of, or null (C++ is a kind of Programming Language; a
   text file is a kind of data file).
 - "part_of": the larger whole this is a component of, or null (Input Devices are part of Computer Hardware).
-Kind-of and part-of are NOT prerequisites: never put the same concept in "needs" and in "kind_of"/"part_of".
+Kind-of and part-of describe what a concept IS; "needs" describes what must be learned first. They can overlap on
+purpose: when a learner should meet the overview before its pieces, list the whole/broader concept in BOTH (Computer
+Hardware is needed before the CPU and Main Memory, and they are part of it; Computer Programming before Programming
+Language; Programming Language before C++). Do not list it in "needs" when the piece can be learned on its own.
 Teaching order: a general idea comes before its specific forms (Iteration before the while loop); something is
 defined with its data type, so data types come before a variable definition; a technique that works on a thing
 needs that thing first (reading a file needs opening the file).
@@ -609,13 +612,11 @@ def refine_graph(new_items: Dict[str, ConceptDiffItem], chapter_of: Dict[str, in
             continue
         for c, r in answers.items():
             external = [p for p in new_items[c].prerequisites if p not in new_items]
-            kinds = []
             for key, rel_type in (("kind_of", "EXAMPLE_OF"), ("part_of", "PART_OF")):
                 parent = by_lower.get(str(r.get(key) or "").strip().lower())
                 if parent and parent != c:
-                    kinds.append(parent)
                     relations.append(ConceptRelationItem(source=c, target=parent, type=rel_type))
-            new_items[c].prerequisites = [p for p in proposed[c] if p not in kinds] + external
+            new_items[c].prerequisites = proposed[c] + external
     clean_prerequisites(new_items, chapter_of)
     added = sum(len(set(i.prerequisites) - set(before[n])) for n, i in new_items.items())
     removed = sum(len(set(before[n]) - set(i.prerequisites)) for n, i in new_items.items())
@@ -664,10 +665,10 @@ def drop_non_concepts(new_items: Dict[str, ConceptDiffItem], links: List[Any],
 
 def reconcile_relations(relations: List[ConceptRelationItem], typed: List[ConceptRelationItem],
                         new_items: Dict[str, ConceptDiffItem]) -> List[ConceptRelationItem]:
-    """Adds the kind-of / part-of links the refinement found. A concept pair carries one link only: a typed link
-    replaces any older relation on the same pair, and a pair that is now a prerequisite keeps just that."""
+    """Adds the kind-of / part-of links the refinement found. A typed link replaces any older relation on the same pair.
+    It may sit beside a prerequisite on that pair (overview first: Computer Hardware is needed before the CPU AND the
+    CPU is part of it), but a plain 'related' / 'contrasts' link never duplicates a prerequisite."""
     prereq_pairs = {frozenset((c, p)) for c, i in new_items.items() for p in i.prerequisites}
-    typed = [t for t in typed if frozenset((t.source, t.target)) not in prereq_pairs]
     typed_pairs = {frozenset((t.source, t.target)) for t in typed}
     kept = [r for r in relations
             if frozenset((r.source, r.target)) not in typed_pairs and frozenset((r.source, r.target)) not in prereq_pairs]

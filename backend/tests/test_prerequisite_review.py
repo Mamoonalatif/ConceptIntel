@@ -83,3 +83,18 @@ def test_non_concepts_and_combined_duplicates_are_dropped():
     assert "Increment and Decrement Operators" in items          # a real combined concept stays
     assert items["Loops"].prerequisites == ["Break Statement"]
     assert all(lk.concept_name in items for lk in links) and all(k[0] in items for k in contexts)
+
+
+def test_part_of_can_sit_beside_the_overview_prerequisite():
+    from app.curriculum.hierarchy import refine_graph, reconcile_relations
+    items = _items({"Computer Hardware": [], "Main Memory": []})
+    chapters = {n: 1 for n in items}
+
+    def refine(names, batch):
+        return [{"concept": "Main Memory", "needs": ["Computer Hardware"], "kind_of": None, "part_of": "Computer Hardware"},
+                {"concept": "Computer Hardware", "needs": [], "kind_of": None, "part_of": None}]
+
+    typed, _ = refine_graph(items, chapters, refine)
+    assert items["Main Memory"].prerequisites == ["Computer Hardware"]
+    rels = reconcile_relations([], typed, items)
+    assert [(r.source, r.target, r.type) for r in rels] == [("Main Memory", "Computer Hardware", "PART_OF")]
