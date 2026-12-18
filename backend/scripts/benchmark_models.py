@@ -97,6 +97,9 @@ def openrouter_prices() -> dict:
     return {m["id"]: (float(m["pricing"]["prompt"]) * 1e6, float(m["pricing"]["completion"]) * 1e6) for m in data}
 
 
+REASONING_EFFORT = None  # set by --reasoning-effort (Fireworks reasoning models only)
+
+
 def run_once(client: OpenAI, model: str, system_prompt: str, text: str):
     """One raw call, no retries, no cache. Returns (parsed_or_None, seconds, prompt_tokens, completion_tokens, error)."""
     started = time.monotonic()
@@ -111,7 +114,8 @@ def run_once(client: OpenAI, model: str, system_prompt: str, text: str):
             temperature=0.15,
             max_tokens=8000,
             timeout=120.0,
-            extra_body={"reasoning": {"exclude": True}} if "/" in model and not is_fireworks(model) else {},
+            extra_body=({"reasoning": {"exclude": True}} if "/" in model and not is_fireworks(model) else
+                        {"reasoning_effort": REASONING_EFFORT} if REASONING_EFFORT and is_fireworks(model) else {}),
         )
     except Exception as e:  # noqa: BLE001 - we report every failure mode instead of crashing the benchmark
         return None, time.monotonic() - started, 0, 0, f"{type(e).__name__}: {str(e)[:160]}"
@@ -200,10 +204,13 @@ def main():
     ap.add_argument("--text", help="path to a text file to extract from (default: built-in PF101 sample)")
     ap.add_argument("--in-price", type=float, help="USD per 1M input tokens, to estimate cost")
     ap.add_argument("--out-price", type=float, help="USD per 1M output tokens, to estimate cost")
+    ap.add_argument("--reasoning-effort", help="Fireworks only: e.g. none / low / medium - limits a reasoning model's thinking tokens")
     ap.add_argument("--blind", action="store_true",
                     help="also write a CSV of each model's concepts with shuffled labels (A, B, ...) for a teacher to rate "
                          "without knowing which model wrote them, and a separate key file")
     args = ap.parse_args()
+    global REASONING_EFFORT
+    REASONING_EFFORT = args.reasoning_effort
 
     if any(not is_fireworks(m) and "/" not in m for m in args.models) and (
             not settings.GEMINI_API_KEY or settings.GEMINI_API_KEY.startswith("your_")):

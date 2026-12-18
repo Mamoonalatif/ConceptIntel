@@ -26,7 +26,7 @@ logger = logging.getLogger("conceptintel.outcomes.ai")
 
 
 def _call_json(system_prompt: str, user_content: str, max_tokens: int = 2500, timeout: float = 60.0,
-               on_usage=None) -> Dict[str, Any]:
+               on_usage=None, extra_body=None) -> Dict[str, Any]:
     """Send one system+user prompt to the model in JSON mode and return the parsed object.
     Retries up to 3 times on bad output; raises RuntimeError if no key is configured, on a
     payment error, or after 3 failures. `on_usage(prompt_tokens, completion_tokens)` is told what each reply cost
@@ -50,7 +50,7 @@ def _call_json(system_prompt: str, user_content: str, max_tokens: int = 2500, ti
                 temperature=0.2,
                 max_tokens=max_tokens,
                 timeout=timeout,
-                extra_body=_reasoning_extra_body(),
+                extra_body=extra_body if extra_body is not None else _reasoning_extra_body(),
             )
             if on_usage:
                 usage = getattr(response, "usage", None)

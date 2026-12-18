@@ -190,3 +190,20 @@ def test_token_budget_stops_the_run_with_a_plain_message(monkeypatch):
 def test_outside_a_run_nothing_is_limited(monkeypatch):
     llm = _fake_call_json(monkeypatch, lambda on_usage: {"ok": 1})
     assert llm.call_json("s", "u") == {"ok": 1}  # no guard active: other features are unaffected
+
+
+def test_reasoning_is_turned_off_for_concept_extraction_only(monkeypatch):
+    from app.content_processing.generation_service import client as c
+    from app.curriculum import llm
+    monkeypatch.setattr(llm.settings, "OPENROUTER_BASE_URL", "https://api.fireworks.ai/inference/v1")
+    monkeypatch.setattr(llm.settings, "FIREWORKS_REASONING_EFFORT", "none")
+    assert llm._concept_extra_body() == {"reasoning_effort": "none"}
+    monkeypatch.setattr(llm.settings, "FIREWORKS_REASONING_EFFORT", "")
+    assert llm._concept_extra_body() == {}
+    monkeypatch.setattr(llm.settings, "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+    assert llm._concept_extra_body() is None
+    # the app-wide helper used by every other AI feature must stay untouched on Fireworks
+    monkeypatch.setattr(c.settings, "GEMINI_DIRECT", False)
+    monkeypatch.setattr(c.settings, "OPENROUTER_BASE_URL", "https://api.fireworks.ai/inference/v1")
+    monkeypatch.setattr(c.settings, "FIREWORKS_REASONING_EFFORT", "none")
+    assert c._reasoning_extra_body() == {}

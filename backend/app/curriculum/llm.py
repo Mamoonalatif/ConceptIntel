@@ -17,6 +17,16 @@ ROUND_PAUSE_SECONDS = 20.0
 CALL_TIMEOUT_SECONDS = 150.0   # a busy fallback model can take well over the default 60 s on a long chunk
 
 
+def _concept_extra_body() -> Optional[Dict[str, Any]]:
+    """Concept extraction ONLY: on Fireworks, ask a reasoning model (DeepSeek V4 flash) not to spend its output budget
+    on thinking - with it on, long chunks came back empty (finish_reason=length). Every other AI feature keeps its
+    normal settings. None = no override (other providers behave as before)."""
+    if "fireworks.ai" not in (settings.OPENROUTER_BASE_URL or ""):
+        return None
+    effort = (settings.FIREWORKS_REASONING_EFFORT or "").strip()
+    return {"reasoning_effort": effort} if effort else {}
+
+
 class RunStopped(RuntimeError):
     """A run was stopped by its safety limits (token budget or repeated failures), not by a bug."""
 
@@ -77,7 +87,8 @@ def call_json(system_prompt: str, user_content: str, max_tokens: int = 4000) -> 
         _throttle_for_free_tier()
         try:
             result = _call_json(system_prompt, user_content, max_tokens=max_tokens, timeout=CALL_TIMEOUT_SECONDS,
-                                on_usage=guard.add_usage if guard else None)
+                                on_usage=guard.add_usage if guard else None,
+                                extra_body=_concept_extra_body())
             if guard:
                 guard.failed_in_a_row = 0
             return result

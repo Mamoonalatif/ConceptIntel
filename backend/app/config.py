@@ -103,6 +103,10 @@ class Settings:
     GEMINI_DIRECT: bool = os.getenv("GEMINI_DIRECT", "false").lower() == "true"
     # Safety limits for ONE concept-generation run (see curriculum/llm.py RunGuard): the run stops with a clear message
     # instead of spending on. Tokens = prompt + completion across every AI call of the run (billed failures included).
+    # Fireworks reasoning models (DeepSeek V4 flash...) spend their output budget on thinking; with it on, long chunks came
+    # back as empty "finish_reason=length" answers (job #160: 38 calls, 363k tokens, failed). "none" = answer directly.
+    # Empty string = send nothing (use for a non-reasoning model if the provider rejects the field).
+    FIREWORKS_REASONING_EFFORT: str = os.getenv("FIREWORKS_REASONING_EFFORT", "none")
     RUN_MAX_TOKENS: int = int(os.getenv("RUN_MAX_TOKENS", "2500000"))
     RUN_MAX_FAILED_ROUNDS: int = int(os.getenv("RUN_MAX_FAILED_ROUNDS", "6"))  # in a row, with no success between
     # Adds X-DB-Queries / Server-Timing headers to every response (see app/profiling.py). Dev/QA only.

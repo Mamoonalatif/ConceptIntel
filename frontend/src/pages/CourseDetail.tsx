@@ -1229,7 +1229,7 @@ const CourseDetail: React.FC = () => {
                 )}
               </div>
 
-              <DiffGraphPreview concepts={reviewRevision.diff.concepts} className="h-72 mb-2" />
+              <DiffGraphPreview concepts={reviewRevision.diff.concepts} rootLabel={course.name} className="h-72 mb-2" />
 
               {/* Topics the book teaches that the approved outline does not list. */}
               {(reviewRevision.diff.chapters || []).some((ch) => ch.topics.some((t) => t.extra)) && (

@@ -177,6 +177,97 @@ def _merge_chunk_results(chunk_results: List[Dict[str, Any]], topics: List[str])
     return out
 
 
+CONSOLIDATE_PROMPT = """You are tidying the structure of ONE chapter of the course "{course_name}".
+
+Chapter {number}: {title}
+Outline topics (copy EXACTLY when a concept fits one):
+{topics}
+
+These concepts were found in the book but not placed under an outline topic. Each shows a rough proposed topic:
+{items}
+
+Give EVERY concept exactly ONE parent topic:
+  - an outline topic above when the concept reasonably belongs there (PREFER this; outline topics may be broad), or
+  - a NEW topic with a short Title Case name. Create as FEW new topics as possible: each must hold at least 3
+    concepts, and related concepts must share the SAME new topic name (for example all file-handling concepts
+    under one topic, not one topic per concept).
+Respond ONLY with JSON: {{"assignments": [{{"concept": "...", "topic": "..."}}]}}"""
+
+MIN_NEW_TOPIC_SIZE = 2   # a new topic holding fewer concepts than this is folded into a neighbour
+
+
+def _group_similar_topic_names(concepts: List[Dict[str, Any]]) -> None:
+    """Deterministic part: one extra topic proposed under slightly different names (case, plurals, a word more)
+    becomes ONE topic. Changes the concepts in place."""
+    canon: List[str] = []
+    for c in concepts:
+        name = c.get("topic") or ""
+        match = difflib.get_close_matches(_dedup_key(name), [_dedup_key(x) for x in canon], n=1, cutoff=0.8)
+        if match:
+            c["topic"] = next(x for x in canon if _dedup_key(x) == match[0])
+        else:
+            canon.append(name)
+
+
+def consolidate_extra_topics(concepts: List[Dict[str, Any]], outline_topics: List[str], chapter: Dict[str, Any],
+                             course_name: str, llm: Callable[[str, str], Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Gives every concept ONE parent topic and keeps the number of 'topics not in your outline' small.
+
+    Without this each chunk named its own new topic, so a chapter ended up with dozens of one-concept topics (and the
+    same concept under two of them). Steps: (1) same-ish extra topic names become one; (2) ONE small AI call per
+    chapter files the leftover concepts under an outline topic where they fit, otherwise under a few shared new
+    topics; (3) a new topic still holding a single concept is folded into the closest other topic. Never raises:
+    if the AI call fails, step 1's grouping stands. Runs on every concept generation."""
+    extras = [c for c in concepts if c.get("extra_topic")]
+    if not extras:
+        return concepts
+    _group_similar_topic_names(extras)
+    assigned: Dict[str, str] = {}
+    try:
+        items = "\n".join(f"- {c['name']}  (proposed: {c['topic']})" for c in extras)
+        system = CONSOLIDATE_PROMPT.format(
+            course_name=course_name, number=chapter.get("number"), title=chapter.get("title"),
+            topics="\n".join(f"- {t}" for t in outline_topics), items=items)
+        raw = llm(system, "Assign every concept to one parent topic.")
+        for a in (raw or {}).get("assignments") or []:
+            name, topic = _clean_topic_name(a.get("concept", "")), _clean_topic_name(a.get("topic", ""))
+            if name and topic:
+                assigned[_dedup_key(name)] = topic
+    except Exception as e:  # noqa: BLE001 - tidying is an improvement, never a reason to lose the run
+        logger.warning("Topic consolidation skipped for chapter %s: %s", chapter.get("number"), e)
+    for c in extras:
+        topic = assigned.get(_dedup_key(c["name"]))
+        if not topic:
+            continue
+        outline = _match_topic(topic, outline_topics)
+        if outline:
+            c["topic"], c["extra_topic"] = outline, False
+        else:
+            c["topic"] = topic
+    _group_similar_topic_names([c for c in extras if c.get("extra_topic")])
+    # fold single-concept new topics into the closest remaining topic (new first, then outline)
+    sizes: Dict[str, int] = {}
+    for c in extras:
+        if c.get("extra_topic"):
+            sizes[c["topic"]] = sizes.get(c["topic"], 0) + 1
+    for c in extras:
+        if not c.get("extra_topic") or sizes.get(c["topic"], 0) >= MIN_NEW_TOPIC_SIZE:
+            continue
+        others = [t for t, n in sizes.items() if t != c["topic"] and n >= MIN_NEW_TOPIC_SIZE]
+        words = set(_dedup_key(f"{c['topic']} {c['name']}").split())
+        shared = sorted(others, key=lambda t: -len(words & set(_dedup_key(t).split())))
+        near = difflib.get_close_matches(_dedup_key(c["topic"]), [_dedup_key(t) for t in others], n=1, cutoff=0.5)
+        if shared and words & set(_dedup_key(shared[0]).split()):
+            c["topic"] = shared[0]            # a topic sharing a key word (File Types -> File Handling)
+        elif near:
+            c["topic"] = next(t for t in others if _dedup_key(t) == near[0])
+        else:
+            outline = _match_topic(c["topic"], outline_topics) or _match_topic(c["name"], outline_topics)
+            if outline:
+                c["topic"], c["extra_topic"] = outline, False
+    return concepts
+
+
 # A run is hundreds of AI calls over hours; if it dies late, the finished calls are reused on the next try.
 # Keyed on the exact prompt + chunk text, so any change to either misses the cache. Lives in the OS temp dir.
 _CACHE_DIR = os.path.join(tempfile.gettempdir(), "conceptintel_extraction_cache")
@@ -298,7 +389,8 @@ def extract_chapter_concepts(
         for c in cleaned["concepts"]:
             if c["name"] not in known:
                 known.append(c["name"])
-    return _merge_chunk_results(chunk_results, topics)
+    merged = _merge_chunk_results(chunk_results, topics)
+    return consolidate_extra_topics(merged, topics, chapter, course_name, llm)
 
 
 # ── step 2/3: linking + contexts ─────────────────────────────────────────────
@@ -376,6 +468,72 @@ def _resolve_relations(
                 per_source[src] = per_source.get(src, 0) + 1
                 out.append(ConceptRelationItem(source=a, target=b, type=rtype))
     return out
+
+
+MAX_PREREQUISITES = 4
+
+
+def clean_prerequisites(new_items: Dict[str, ConceptDiffItem], chapter_of: Dict[str, int]) -> int:
+    """Makes the prerequisite links a clean, readable partial order. Deterministic, no AI calls.
+
+    1. A concept can only need something taught in the same or an EARLIER chapter.
+    2. No loops: a link that would close a loop is dropped.
+    3. Transitive reduction: A->B is dropped when A already reaches B through other links, so
+       every "what must come first" fact is kept but the redundant shortcuts go.
+    4. Soft cap of MAX_PREREQUISITES per concept; only when over it, links from the furthest
+       chapter (the weakest) go first.
+    Prerequisites that point at concepts already in the graph are left as they are.
+    Returns the number of prerequisite links that remain."""
+    ch = lambda n: chapter_of.get(n, 0)
+    order = {n: i for i, n in enumerate(new_items)}
+    kept: Dict[str, List[str]] = {n: [] for n in new_items}          # concept -> its new-concept prerequisites
+    external: Dict[str, List[str]] = {n: [] for n in new_items}      # prerequisites that already exist
+    edges = []
+    for name, item in new_items.items():
+        for p in item.prerequisites:
+            if p not in new_items:
+                external[name].append(p)
+            elif ch(p) <= ch(name):
+                edges.append((p, name))
+    # strongest first: nearest chapter, then original order, so the weakest link is the one a loop drops
+    edges.sort(key=lambda e: (ch(e[1]) - ch(e[0]), order[e[0]]))
+
+    for p, c in edges:                      # edge p -> c means "p comes before c"
+        if p == c or _path_exists(kept, c, p):   # would close a loop
+            continue
+        if p not in kept[c]:
+            kept[c].append(p)
+
+    for c in new_items:                     # transitive reduction
+        for p in list(kept[c]):
+            kept[c].remove(p)
+            if not _path_exists(kept, p, c):    # no other route p -> c, so the link is needed
+                kept[c].append(p)
+
+    total = 0
+    for c, item in new_items.items():
+        ps = sorted(kept[c], key=lambda p: (ch(c) - ch(p), order[p]))[:MAX_PREREQUISITES]
+        item.prerequisites = ps + external[c]
+        total += len(item.prerequisites)
+    return total
+
+
+def _path_exists(kept: Dict[str, List[str]], src: str, dst: str) -> bool:
+    """True when src comes before dst through the current links (kept[c] = what c needs)."""
+    children: Dict[str, List[str]] = {}
+    for c, ps in kept.items():
+        for p in ps:
+            children.setdefault(p, []).append(c)
+    stack, seen = [src], {src}
+    while stack:
+        cur = stack.pop()
+        if cur == dst:
+            return True
+        for nxt in children.get(cur, []):
+            if nxt not in seen:
+                seen.add(nxt)
+                stack.append(nxt)
+    return False
 
 
 def build_hierarchy_diff(
@@ -501,6 +659,11 @@ def build_hierarchy_diff(
             if pc and pc != canonical and pc not in new_items[canonical].prerequisites:
                 new_items[canonical].prerequisites.append(pc)
                 relationship_count += 1
+
+    first_chapter: Dict[str, int] = {}
+    for lk in links:
+        first_chapter[lk.concept_name] = min(lk.chapter_number, first_chapter.get(lk.concept_name, lk.chapter_number))
+    relationship_count = clean_prerequisites(new_items, first_chapter)
 
     relations = _resolve_relations(chapter_candidates, name_mapping, known_names, new_items)
 

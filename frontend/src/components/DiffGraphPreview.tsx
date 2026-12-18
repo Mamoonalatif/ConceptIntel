@@ -18,6 +18,9 @@ const EXISTING_R = 26;
 const H_SPACING = 190;
 const V_SPACING = 165;
 const PADDING = 48;
+const ROOT_R = 44;
+const MAX_ROW = 10;
+const ROOT_ID = '__course_root__';
 
 // Fill/stroke/text colours for a node by difficulty (easy = green, hard = red, anything else = amber).
 const difficultyColors = (difficulty: string) => {
@@ -36,17 +39,34 @@ interface PositionedNode {
   y: number;
   r: number;
   isExisting: boolean;
+  isRoot: boolean;
   difficulty: string;
 }
+
+// Wraps a label into at most three short lines so long names stay legible inside the circle instead of overflowing it.
+const wrapLabel = (label: string): string[] => {
+  const lines: string[] = [];
+  let current = '';
+  label.split(' ').forEach(w => {
+    if ((current + ' ' + w).trim().length <= 12) current = (current + ' ' + w).trim();
+    else { if (current) lines.push(current); current = w; }
+  });
+  if (current) lines.push(current);
+  const shown = lines.slice(0, 3);
+  if (lines.length > 3) shown[2] = shown[2].slice(0, 9) + '...';
+  return shown;
+};
 
 // Props: the proposed concepts (each listing its prerequisites) and an optional CSS height class for the inline canvas.
 interface DiffGraphPreviewProps {
   concepts: ConceptDiffItem[];
   className?: string;
+  /** Name shown on the single top node (the course). */
+  rootLabel?: string;
 }
 
 // DiffGraphPreview: draws the proposed concepts and their prerequisite links as a read-only layered SVG tree, with zoom and fullscreen controls.
-export const DiffGraphPreview: React.FC<DiffGraphPreviewProps> = ({ concepts, className }) => {
+export const DiffGraphPreview: React.FC<DiffGraphPreviewProps> = ({ concepts, className, rootLabel = 'Course' }) => {
   // Fullscreen review. Both people who ever look at this - the teacher checking
   // their own draft and the coordinator deciding whether to merge it - were doing
   // so through a ~270px window with the diff scrolled inside it, which is not
@@ -112,7 +132,7 @@ export const DiffGraphPreview: React.FC<DiffGraphPreviewProps> = ({ concepts, cl
   };
 
   // Compute the layout once per `concepts` change: find referenced-but-undefined prerequisites, assign levels (longest path), reduce edge crossings, then turn levels/rows into x/y positions and the list of links to draw.
-  const { positioned, links, width, height } = useMemo(() => {
+  const { positioned, links, ancestors, levels, width, height } = useMemo(() => {
     const defined = new Map(concepts.map(c => [c.name, c]));
     // Prerequisite names this diff references but doesn't define - they already
     // live in the shared catalog graph. Drawn as smaller dashed nodes so every
@@ -122,10 +142,38 @@ export const DiffGraphPreview: React.FC<DiffGraphPreviewProps> = ({ concepts, cl
       if (!defined.has(p)) existing.add(p);
     }));
 
-    const allIds = [...concepts.map(c => c.name), ...existing];
-    const edgeList = concepts.flatMap(c =>
-      c.prerequisites.map(p => ({ source: p, target: c.name }))
+    const realEdges = concepts.flatMap(c =>
+      c.prerequisites.map(p => ({ source: p, target: c.name, isRoot: false }))
     ).filter(e => defined.has(e.source) || existing.has(e.source));
+
+    // One root for the whole course. Every concept that needs nothing else hangs
+    // from it, so the picture always starts at a single top node instead of a
+    // scatter of unrelated starting points. These links are structure, not
+    // prerequisites: they are drawn faint and never counted as "learn first".
+    const conceptIds = [...concepts.map(c => c.name), ...existing];
+    const hasPrereq = new Set(realEdges.map(e => e.target));
+    const rootEdges = conceptIds.filter(id => !hasPrereq.has(id))
+      .map(id => ({ source: ROOT_ID, target: id, isRoot: true }));
+    const allIds = [ROOT_ID, ...conceptIds];
+    const edgeList = [...rootEdges, ...realEdges];
+
+    // Everything that must be learned before a concept (its whole chain upward),
+    // following real prerequisite links only.
+    const prereqsOf: Record<string, string[]> = {};
+    realEdges.forEach(e => { (prereqsOf[e.target] ||= []).push(e.source); });
+    const ancestors: Record<string, string[]> = {};
+    conceptIds.forEach(id => {
+      const seen = new Set<string>();
+      const stack = [...(prereqsOf[id] || [])];
+      while (stack.length) {
+        const cur = stack.pop()!;
+        if (seen.has(cur)) continue;
+        seen.add(cur);
+        (prereqsOf[cur] || []).forEach(n => stack.push(n));
+      }
+      seen.delete(id);
+      ancestors[id] = [...seen];
+    });
 
     // Longest-path levelling: a concept always sits below every prerequisite it
     // depends on. Cycle-safe via a visit cap, since AI-proposed prerequisites are
@@ -192,39 +240,62 @@ export const DiffGraphPreview: React.FC<DiffGraphPreviewProps> = ({ concepts, cl
       }
     }
 
-    const widestRow = Math.max(...Object.values(groups).map(g => g.length));
+    // A level can hold dozens of concepts (everything with no prerequisite sits
+    // on the first one). One endless row makes the picture a thin strip, so a wide
+    // level is wrapped into several rows of at most MAX_ROW nodes.
+    const widestRow = Math.min(MAX_ROW, Math.max(...Object.values(groups).map(g => g.length)));
     const contentW = Math.max(widestRow - 1, 0) * H_SPACING;
-    const maxLevel = Math.max(...Object.values(levels));
+    const rowStart: Record<number, number> = {};
+    let rowsSoFar = 0;
+    levelKeys.forEach(lvl => {
+      rowStart[lvl] = rowsSoFar;
+      rowsSoFar += Math.max(1, Math.ceil(groups[lvl].length / MAX_ROW));
+    });
+    const totalRows = rowsSoFar;
 
     const nodes: PositionedNode[] = allIds.map(id => {
       const lvl = levels[id];
       const group = groups[lvl];
       const idx = group.indexOf(id);
-      const rowW = (group.length - 1) * H_SPACING;
+      const chunk = Math.floor(idx / MAX_ROW);
+      const inRow = Math.min(MAX_ROW, group.length - chunk * MAX_ROW);
+      const rowW = (inRow - 1) * H_SPACING;
       const concept = defined.get(id);
       return {
         id,
         label: id,
-        x: PADDING + contentW / 2 + (idx * H_SPACING - rowW / 2),
-        y: PADDING + lvl * V_SPACING,
-        r: concept ? NODE_R : EXISTING_R,
-        isExisting: !concept,
+        x: PADDING + contentW / 2 + ((idx % MAX_ROW) * H_SPACING - rowW / 2),
+        y: PADDING + (rowStart[lvl] + chunk) * V_SPACING,
+        r: id === ROOT_ID ? ROOT_R : concept ? NODE_R : EXISTING_R,
+        isExisting: id !== ROOT_ID && !concept,
+        isRoot: id === ROOT_ID,
         difficulty: concept?.difficulty || '',
       };
     });
 
     const byId = new Map(nodes.map(n => [n.id, n]));
     const drawnLinks = edgeList
-      .map(e => ({ from: byId.get(e.source)!, to: byId.get(e.target)! }))
+      .map(e => ({ from: byId.get(e.source)!, to: byId.get(e.target)!, isRoot: e.isRoot }))
       .filter(l => l.from && l.to);
 
     return {
       positioned: nodes,
       links: drawnLinks,
+      ancestors,
+      levels,
       width: contentW + PADDING * 2,
-      height: maxLevel * V_SPACING + PADDING * 2,
+      height: (totalRows - 1) * V_SPACING + PADDING * 2,
     };
   }, [concepts]);
+
+  // The concept the viewer clicked: its whole prerequisite chain is lit up and listed, the rest fades.
+  const [selected, setSelected] = useState<string | null>(null);
+  const chain = useMemo(() => {
+    if (!selected || !ancestors[selected]) return null;
+    const ids = new Set<string>([selected, ROOT_ID, ...ancestors[selected]]);
+    const ordered = [...ancestors[selected]].sort((a, b) => (levels[a] ?? 0) - (levels[b] ?? 0));
+    return { ids, ordered };
+  }, [selected, ancestors, levels]);
 
   // Nothing to draw for an empty diff.
   if (concepts.length === 0) return null;
@@ -269,7 +340,7 @@ export const DiffGraphPreview: React.FC<DiffGraphPreviewProps> = ({ concepts, cl
           <span className="w-3 h-3 rounded-full border border-dashed border-slate-400 inline-block" />
           Already in the graph
         </span>
-        <span className="text-text-muted">Arrows point up at each prerequisite.</span>
+        <span className="text-text-muted">Arrows point up at each prerequisite. Click a concept to see everything to learn before it.</span>
 
         <div className="ml-auto flex items-center gap-2">
           {/* Zoom. Fullscreen alone only guarantees the whole diff FITS - on a
@@ -314,6 +385,17 @@ export const DiffGraphPreview: React.FC<DiffGraphPreviewProps> = ({ concepts, cl
           </button>
         </div>
       </div>
+      {selected && chain && (
+        <div className="rounded-xl border border-orange-300 bg-orange-50 px-3 py-2 text-[12px] text-text-secondary flex items-start gap-2">
+          <div className="flex-1">
+            <span className="font-bold text-text-primary">{selected}</span>
+            {chain.ordered.length === 0
+              ? ' - nothing needs to be learned before this; it is a starting point.'
+              : <> - learn first, in order: <span className="font-semibold text-text-primary">{chain.ordered.join(' → ')}</span></>}
+          </div>
+          <button type="button" onClick={() => setSelected(null)} className="font-semibold text-primary hover:underline">Clear</button>
+        </div>
+      )}
       {/* One scaling model for both modes: the viewBox fixes the coordinate
           space and width/height carry the zoom, so the container just scrolls
           whenever the scaled drawing is bigger than it. Fullscreen differs only
@@ -330,6 +412,7 @@ export const DiffGraphPreview: React.FC<DiffGraphPreviewProps> = ({ concepts, cl
           width={Math.round(width * scale)}
           height={Math.round(height * scale)}
           viewBox={`0 0 ${width} ${height}`}
+          onClick={() => setSelected(null)}
           // mx-auto centres a drawing narrower than the pane (common once the
           // fit scale is capped) without clipping a wider one - an auto inline
           // margin resolves to 0 when the element overflows, unlike flex/grid
@@ -353,15 +436,18 @@ export const DiffGraphPreview: React.FC<DiffGraphPreviewProps> = ({ concepts, cl
           const x2 = l.to.x;
           const y2 = l.to.y - l.to.r;
           const dy = Math.max((y2 - y1) * 0.45, 22);
+          const lit = chain ? chain.ids.has(l.from.id) && chain.ids.has(l.to.id) : false;
+          const faded = chain ? !lit : false;
           return (
             <path
               key={i}
               d={`M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`}
               fill="none"
-              stroke="#94a3b8"
-              strokeWidth={1.25}
-              strokeOpacity={0.75}
-              markerStart="url(#diff-arrow)"
+              stroke={lit ? '#ea580c' : '#94a3b8'}
+              strokeWidth={lit ? 2.5 : l.isRoot ? 0.9 : 1.25}
+              strokeOpacity={faded ? 0.1 : l.isRoot && !lit ? 0.35 : 0.8}
+              strokeDasharray={l.isRoot ? '3 4' : undefined}
+              markerStart={l.isRoot ? undefined : 'url(#diff-arrow)'}
             />
           );
         })}
@@ -369,40 +455,37 @@ export const DiffGraphPreview: React.FC<DiffGraphPreviewProps> = ({ concepts, cl
         {/* Draw each node: a circle (dashed if it already exists in the graph) with its name wrapped over up to three short lines. */}
         {positioned.map(n => {
           const colors = difficultyColors(n.difficulty);
-          const words = n.label.split(' ');
-          // Wrap the label into at most three short lines so long concept names
-          // stay legible inside the circle instead of overflowing it.
-          const lines: string[] = [];
-          let current = '';
-          words.forEach(w => {
-            if ((current + ' ' + w).trim().length <= 12) current = (current + ' ' + w).trim();
-            else { if (current) lines.push(current); current = w; }
-          });
-          if (current) lines.push(current);
-          const shown = lines.slice(0, 3);
-          if (lines.length > 3) shown[2] = shown[2].slice(0, 9) + '...';
+          const shown = wrapLabel(n.label);
 
+          const dimmed = chain ? !chain.ids.has(n.id) : false;
+          const isSelected = selected === n.id;
           return (
-            <g key={n.id}>
-              <title>{n.label}{n.isExisting ? ' (already in the graph)' : ` - ${n.difficulty}`}</title>
+            <g
+              key={n.id}
+              opacity={dimmed ? 0.18 : 1}
+              style={n.isRoot ? undefined : { cursor: 'pointer' }}
+              onClick={n.isRoot ? undefined : (e) => { e.stopPropagation(); setSelected(isSelected ? null : n.id); }}
+            >
+              <title>{n.isRoot ? rootLabel : `${n.label}${n.isExisting ? ' (already in the graph)' : ` - ${n.difficulty}`} - click to see what to learn first`}</title>
               <circle
                 cx={n.x}
                 cy={n.y}
                 r={n.r}
-                fill={n.isExisting ? 'transparent' : colors.fill}
-                stroke={n.isExisting ? '#94a3b8' : colors.stroke}
-                strokeWidth={n.isExisting ? 1.5 : 3}
+                fill={n.isRoot ? '#6366f1' : n.isExisting ? 'transparent' : colors.fill}
+                stroke={isSelected ? '#ea580c' : n.isRoot ? '#4338ca' : n.isExisting ? '#94a3b8' : colors.stroke}
+                strokeWidth={isSelected ? 5 : n.isExisting ? 1.5 : 3}
                 strokeDasharray={n.isExisting ? '4 3' : undefined}
               />
-              {shown.map((line, li) => (
+              {(n.isRoot ? wrapLabel(rootLabel) : shown).map((line, li, arr) => (
                 <text
                   key={li}
                   x={n.x}
-                  y={n.y + (li - (shown.length - 1) / 2) * 10 + 3}
+                  y={n.y + (li - (arr.length - 1) / 2) * 10 + 3}
                   textAnchor="middle"
-                  fontSize={9}
-                  fontWeight={600}
-                  fill={n.isExisting ? '#64748b' : colors.text}
+                  fontSize={n.isRoot ? 10 : 9}
+                  fontWeight={n.isRoot ? 700 : 600}
+                  fill={n.isRoot ? '#ffffff' : n.isExisting ? '#64748b' : colors.text}
+                  pointerEvents="none"
                 >
                   {line}
                 </text>
