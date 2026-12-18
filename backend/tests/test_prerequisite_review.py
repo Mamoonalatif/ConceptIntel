@@ -98,3 +98,15 @@ def test_part_of_can_sit_beside_the_overview_prerequisite():
     assert items["Main Memory"].prerequisites == ["Computer Hardware"]
     rels = reconcile_relations([], typed, items)
     assert [(r.source, r.target, r.type) for r in rels] == [("Main Memory", "Computer Hardware", "PART_OF")]
+
+
+def test_lint_reports_the_mistakes_teachers_found():
+    from app.content_processing.schemas import ConceptRelationItem
+    from app.curriculum.hierarchy import lint_graph
+    items = _items({"A": ["B"], "B": ["A"], "Whole": ["Part"], "Part": [], "Lonely": []})
+    rels = [ConceptRelationItem(source="Part", target="Whole", type="PART_OF"),
+            ConceptRelationItem(source="X", target="Y", type="PART_OF"),
+            ConceptRelationItem(source="Y", target="X", type="PART_OF")]
+    text = " | ".join(lint_graph(items, rels))
+    assert "loop" in text and "also a prerequisite of it" in text and "each other's" in text and "'Lonely' has no link" in text
+    assert lint_graph(_items({"A": [], "B": ["A"]}), []) == []

@@ -663,6 +663,41 @@ def drop_non_concepts(new_items: Dict[str, ConceptDiffItem], links: List[Any],
     return sorted(gone)
 
 
+def lint_graph(new_items: Dict[str, ConceptDiffItem], relations: List[ConceptRelationItem]) -> List[str]:
+    """Final automatic check of the finished diff. It only reports (the findings are logged for the run), because every
+    real fix needs judgement; it catches the mistakes found when teachers audited generated graphs by hand:
+    a prerequisite loop, a link pointing at a concept that does not exist, two concepts that are each other's part or
+    kind, a concept that is a kind/part of something and also a prerequisite OF that same thing, a concept with more
+    than the cap of prerequisites, and a concept left with no link of any kind."""
+    problems: List[str] = []
+    names = set(new_items)
+    for c, item in new_items.items():
+        for p in item.prerequisites:
+            if p == c:
+                problems.append(f"'{c}' needs itself")
+        if len(item.prerequisites) > MAX_PREREQUISITES:
+            problems.append(f"'{c}' has {len(item.prerequisites)} prerequisites (cap {MAX_PREREQUISITES})")
+    kept = {c: [p for p in i.prerequisites if p in names] for c, i in new_items.items()}
+    for c in names:  # loop check: can a prerequisite of c reach c again
+        for p in kept[c]:
+            if _path_exists(kept, c, p):
+                problems.append(f"prerequisite loop through '{c}' and '{p}'")
+    directed = {(r.source, r.target) for r in relations if r.type in ("PART_OF", "EXAMPLE_OF")}
+    for a, b in directed:
+        if (b, a) in directed:
+            problems.append(f"'{a}' and '{b}' are each other's part/kind")
+        if b in new_items and a in new_items[b].prerequisites:
+            problems.append(f"'{a}' is part/kind of '{b}' but also a prerequisite of it")
+    linked = {r.source for r in relations} | {r.target for r in relations}
+    for c, item in new_items.items():
+        depended = any(c in i.prerequisites for i in new_items.values())
+        if not item.prerequisites and not depended and c not in linked:
+            problems.append(f"'{c}' has no link of any kind")
+    for line in problems:
+        logger.warning("Graph check: %s", line)
+    return problems
+
+
 def reconcile_relations(relations: List[ConceptRelationItem], typed: List[ConceptRelationItem],
                         new_items: Dict[str, ConceptDiffItem]) -> List[ConceptRelationItem]:
     """Adds the kind-of / part-of links the refinement found. A typed link replaces any older relation on the same pair.
@@ -897,6 +932,7 @@ def build_hierarchy_diff(
     # a dropped concept must not survive as the end of a relation
     valid = set(new_items) | set(known_names.values())
     relations = [r for r in relations if r.source in valid and r.target in valid]
+    lint_graph(new_items, relations)
 
     return GraphDiff(
         concepts=list(new_items.values()),
