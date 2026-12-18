@@ -178,6 +178,7 @@ def merge_diff_into_graph(catalog_id: int, diff: GraphDiff) -> None:
             "difficulty": item.difficulty,
             "importance_score": item.importance_score,
             "learning_outcomes": item.learning_outcomes,
+            "depth": item.depth,
         }
         for item in diff.concepts
     ]
@@ -189,6 +190,8 @@ def merge_diff_into_graph(catalog_id: int, diff: GraphDiff) -> None:
         for prereq_name in item.prerequisites
     ]
     neo4j_service.create_prerequisite_relationships_bulk(catalog_id, relationship_rows)
+    if diff.prerequisite_notes:
+        neo4j_service.set_prerequisite_notes_bulk(catalog_id, [n.model_dump() for n in diff.prerequisite_notes])
 
     # Typed relations (PART_OF / EXAMPLE_OF / CONTRASTS_WITH / RELATED_TO) - need both concept nodes to exist.
     if diff.relations:

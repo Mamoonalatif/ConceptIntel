@@ -120,7 +120,7 @@ const RevisionRow: React.FC<{ revision: GraphRevision }> = ({ revision }) => {
           {concepts.length > 0 && (
             <div className="mt-4">
               <p className="text-xs font-semibold text-text-secondary mb-1.5">Proposed graph</p>
-              <DiffGraphPreview concepts={concepts} className="h-64" />
+              <DiffGraphPreview concepts={concepts} rootLabel={revision.subject_name || revision.course_name || 'Course'} className="h-64" />
 
               <details className="mt-3">
                 <summary className="text-xs font-semibold text-text-secondary cursor-pointer hover:text-text-primary">

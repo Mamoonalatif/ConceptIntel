@@ -320,6 +320,41 @@ def get_concept_coverage(course_id: int, db: Session = Depends(get_db), teacher:
     return teacher_tools.concept_coverage(hierarchy, service.chapter_coverage(db, course_id, catalog_id), outline)
 
 
+# UI→API: ConceptCoverageReport.tsx · "Check against course guide" button → curriculumService.checkGuideCoverage
+@router.post("/{course_id}/guide-coverage")
+def check_guide_coverage(course_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
+    """Compares the uploaded course guide/outline with the approved concepts and lists the guide topics that have
+    no concept. One AI call; the teacher clicks the button, so it never runs by itself."""
+    course = _teacher_course(db, course_id, teacher)
+    catalog_id = _catalog_id(course)
+    files = db.query(UploadedFile).filter(
+        UploadedFile.course_id == course_id, UploadedFile.status == "Completed",
+        UploadedFile.material_kind == "outline").order_by(UploadedFile.id).all()
+    text = "\n\n".join(f.extracted_text for f in files if f.extracted_text)
+    if not text.strip():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "Upload the course guide (as 'outline') and wait for it to finish processing first.")
+    try:
+        hierarchy = neo4j_service.get_catalog_hierarchy(catalog_id, strict=True)
+    except ConnectionError:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, GRAPH_DB_DOWN_MESSAGE)
+    names = [c["name"] for ch in hierarchy for t in ch["topics"] for c in t["concepts"]]
+    if not names:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "There are no approved concepts to compare yet.")
+
+    def compare(guide: str, concept_names):
+        from app.curriculum.llm import call_json
+        data = call_json(teacher_tools.GUIDE_PROMPT, "COURSE GUIDE:\n" + guide + "\n\nCONCEPTS:\n" + "; ".join(concept_names),
+                         max_tokens=4000)
+        rows = data.get("topics") if isinstance(data, dict) else None
+        return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+    try:
+        return teacher_tools.guide_coverage(text, names, compare)
+    except RuntimeError as e:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e))
+
+
 # UI→API: ConceptCoverageReport.tsx · "Download rating sheet" button → curriculumService.downloadRatingSheet
 @router.get("/{course_id}/rating-sheet.csv")
 def download_rating_sheet(course_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):

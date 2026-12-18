@@ -40,11 +40,28 @@ class PrerequisiteEdgeMixin:
         ]
         self.query(query, {"catalog_id": catalog_id, "rows": rows}, raise_on_error=True)
 
+    def set_prerequisite_notes_bulk(self, catalog_id: int, notes: List[Dict[str, Any]]):
+        """Stores why each PREREQUISITE link exists (reason, confidence 0-1, book section, needs-review flag) as
+        properties on the relationship. `notes` items: concept (the dependent), prerequisite, reason, confidence,
+        source, review. A pair with no matching link is skipped by the MATCH."""
+        if not notes:
+            return
+        rows = [{"src": n["prerequisite"].strip(), "tgt": n["concept"].strip(), "reason": n.get("reason") or "",
+                 "confidence": n.get("confidence"), "source": n.get("source") or "", "review": bool(n.get("review"))}
+                for n in notes]
+        self.query(
+            """
+            UNWIND $rows AS row
+            MATCH (a:Concept {catalog_id: $catalog_id, name: row.src})-[r:PREREQUISITE]->(b:Concept {catalog_id: $catalog_id, name: row.tgt})
+            SET r.reason = row.reason, r.confidence = row.confidence, r.source = row.source, r.needs_review = row.review
+            """,
+            {"catalog_id": catalog_id, "rows": rows}, raise_on_error=True)
+
     def create_concept_relations_bulk(self, catalog_id: int, relations: List[Dict[str, str]]):
-        """Write typed concept-to-concept relations (PART_OF, EXAMPLE_OF, CONTRASTS_WITH, RELATED_TO).
+        """Write typed concept-to-concept relations (PART_OF, EXAMPLE_OF, CONTRASTS_WITH, RELATED_TO, APPLIED_IN).
         `relations` items: {source, target, type} by concept name. One statement per type, since a Cypher
         relationship type cannot be a parameter; the type names come from a fixed allow-list, never from input."""
-        allowed = ("PART_OF", "EXAMPLE_OF", "CONTRASTS_WITH", "RELATED_TO")
+        allowed = ("PART_OF", "EXAMPLE_OF", "CONTRASTS_WITH", "RELATED_TO", "APPLIED_IN")
         for rtype in allowed:
             rows = [{"source": r["source"].strip(), "target": r["target"].strip()}
                     for r in relations if r.get("type") == rtype]
@@ -70,7 +87,7 @@ class PrerequisiteEdgeMixin:
             return []
         rows = self.query(
             """
-            MATCH (a:Concept {catalog_id: $catalog_id})-[r:PART_OF|EXAMPLE_OF|CONTRASTS_WITH|RELATED_TO]->(b:Concept {catalog_id: $catalog_id})
+            MATCH (a:Concept {catalog_id: $catalog_id})-[r:PART_OF|EXAMPLE_OF|CONTRASTS_WITH|RELATED_TO|APPLIED_IN]->(b:Concept {catalog_id: $catalog_id})
             RETURN a.id AS source, b.id AS target, type(r) AS type
             """,
             {"catalog_id": catalog_id},

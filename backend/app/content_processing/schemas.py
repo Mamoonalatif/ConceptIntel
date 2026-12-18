@@ -36,6 +36,9 @@ class ConceptDiffItem(BaseModel):
     learning_outcomes: str = ""
     prerequisites: List[str] = []
     is_new: bool = True  # False if it matched an existing concept already in the catalog graph
+    # How much of this concept the course teaches: "Intro" (awareness only), "Core" (the normal level) or
+    # "Detailed" (in depth). Set from the course outline's wording for the topic; the teacher can change it.
+    depth: str = ""
 
 
 # ── Hierarchy (Chapter -> Topic -> Concept) pieces of a diff. All optional/defaulted so
@@ -76,14 +79,27 @@ class ChapterContextItem(BaseModel):
 
 
 # Allowed typed relations between concepts (besides PREREQUISITE, which has its own field on a concept).
-# PART_OF / EXAMPLE_OF are directed (source -> target); CONTRASTS_WITH / RELATED_TO are symmetric.
-RELATION_TYPES = ("PART_OF", "EXAMPLE_OF", "CONTRASTS_WITH", "RELATED_TO")
+# PART_OF / EXAMPLE_OF / APPLIED_IN are directed (source -> target; "source is used when doing target");
+# CONTRASTS_WITH / RELATED_TO are symmetric.
+RELATION_TYPES = ("PART_OF", "EXAMPLE_OF", "CONTRASTS_WITH", "RELATED_TO", "APPLIED_IN")
 
 
 class ConceptRelationItem(BaseModel):
     source: str
     target: str
     type: str
+
+
+class PrerequisiteNote(BaseModel):
+    """Why one prerequisite link exists, so a teacher can check it: a short reason, how sure the reviewer was
+    (0-1) and the book section the dependent concept comes from. Empty fields mean "no support found" - never
+    invented. `review` marks a link worth a second look (low confidence or no answer)."""
+    concept: str
+    prerequisite: str
+    reason: str = ""
+    confidence: Optional[float] = None
+    source: str = ""
+    review: bool = False
 
 
 # The proposed set of concept changes plus summary counts.
@@ -97,6 +113,7 @@ class GraphDiff(BaseModel):
     topic_links: List[TopicConceptLink] = []
     chapter_contexts: List[ChapterContextItem] = []
     relations: List[ConceptRelationItem] = []
+    prerequisite_notes: List[PrerequisiteNote] = []
 
 
 # API view of a proposed graph revision and its teacher/coordinator review state.

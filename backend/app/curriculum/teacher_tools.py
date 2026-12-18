@@ -3,7 +3,7 @@ sheet (a CSV the teacher fills in to measure concept quality). Pure functions ov
 returned by `neo4j_service.get_catalog_hierarchy`, so they cost no AI calls and are easy to test."""
 import csv
 import io
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
 
 def concept_coverage(hierarchy: List[Dict[str, Any]], text_coverage: List[Dict[str, Any]],
@@ -73,3 +73,36 @@ def rating_sheet_csv(hierarchy: List[Dict[str, Any]]) -> str:
                     _safe(c.get("chapter_summary")), _safe(c.get("evidence")), "", "",
                 ])
     return "﻿" + buf.getvalue()
+
+
+GUIDE_MAX_CHARS = 12000
+
+GUIDE_PROMPT = """You compare a university course guide with the concepts in its knowledge graph.
+List the TOPICS the guide expects students to learn (short phrases from the guide, no administrative rows such as
+credit hours, grading or exams). For each topic decide whether the concept list covers it: "covered" when at least
+one concept clearly teaches it (name the concept), otherwise "missing". Be strict; do not mark something covered
+just because the words are similar.
+
+Respond ONLY with JSON: {"topics": [{"topic": "...", "status": "covered", "concept": "name or empty"}]}"""
+
+
+def guide_coverage(guide_text: str, concept_names: List[str],
+                   compare: Callable[[str, List[str]], List[Dict[str, Any]]]) -> Dict[str, Any]:
+    """Which topics of the uploaded course guide have no concept in the graph. `compare(guide_text, names)` returns
+    [{topic, status, concept}] (one AI call in production). A concept the model names must really exist; anything
+    else is treated as missing, so a covered claim can never be invented. Returns {covered, missing, checked}."""
+    names = {n.lower(): n for n in concept_names}
+    covered: List[Dict[str, str]] = []
+    missing: List[str] = []
+    seen = set()
+    for row in compare((guide_text or "")[:GUIDE_MAX_CHARS], concept_names) or []:
+        topic = " ".join(str(row.get("topic") or "").split())[:160]
+        if not topic or topic.lower() in seen:
+            continue
+        seen.add(topic.lower())
+        concept = names.get(str(row.get("concept") or "").strip().lower())
+        if row.get("status") == "covered" and concept:
+            covered.append({"topic": topic, "concept": concept})
+        else:
+            missing.append(topic)
+    return {"checked": len(seen), "covered": covered, "missing": missing}

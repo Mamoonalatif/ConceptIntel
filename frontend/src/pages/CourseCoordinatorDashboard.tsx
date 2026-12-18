@@ -15,6 +15,7 @@ import {
   Sparkles, ThumbsUp, ThumbsDown, RefreshCw, BookOpen,
 } from 'lucide-react';
 import { EmptyStateIllustration } from '../components/illustrations';
+import PrerequisiteNotes from '../components/PrerequisiteNotes';
 import { ConceptEvidence } from '../components/ConceptEvidence';
 import { CourseFilterBar, filterCourses, NO_COURSE_FILTERS, type CourseFilters } from '../components/CourseFilterBar';
 
@@ -481,26 +482,27 @@ const CourseCoordinatorDashboard: React.FC = () => {
                 <span>{reviewRevision.diff.new_relationship_count} new prerequisite link(s)</span>
               </div>
 
-              <DiffGraphPreview concepts={reviewRevision.diff.concepts} className="h-72 mb-2" />
+              <DiffGraphPreview concepts={reviewRevision.diff.concepts} rootLabel={reviewRevision.course_name || 'Course'} className="h-72 mb-2" />
 
               {reviewRevision.diff.concepts.map((concept, i) => (
                 <div key={i} className="bg-background border border-border rounded-xl p-4">
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-semibold text-text-primary text-sm">{concept.name}</p>
-                    <span className={
-                      concept.difficulty === 'Easy' ? 'badge-easy' :
-                      concept.difficulty === 'Hard' ? 'badge-hard' : 'badge-medium'
-                    }>{concept.difficulty}</span>
+                    <span className="flex items-center gap-2">
+                      {concept.depth && <span className="text-[11px] font-semibold text-text-muted border border-border rounded-full px-2 py-0.5">{concept.depth}</span>}
+                      <span className={
+                        concept.difficulty === 'Easy' ? 'badge-easy' :
+                        concept.difficulty === 'Hard' ? 'badge-hard' : 'badge-medium'
+                      }>{concept.difficulty}</span>
+                    </span>
                   </div>
                   <p className="text-text-secondary text-xs mt-1.5">{concept.description}</p>
                   <p className="text-text-muted text-[12px] mt-1.5 italic">{concept.learning_outcomes}</p>
                   <ConceptEvidence conceptName={concept.name} contexts={reviewRevision.diff.chapter_contexts} />
                   <div className="flex items-center justify-between mt-2 text-[12px] text-text-muted">
                     <span>Importance: {concept.importance_score}/10</span>
-                    {concept.prerequisites.length > 0 && (
-                      <span>Prerequisites: {concept.prerequisites.join(', ')}</span>
-                    )}
                   </div>
+                  <PrerequisiteNotes concept={concept.name} prerequisites={concept.prerequisites} notes={reviewRevision.diff.prerequisite_notes} />
                 </div>
               ))}
 

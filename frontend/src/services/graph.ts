@@ -10,6 +10,18 @@ export interface ConceptDiffItem {
   learning_outcomes: string;
   prerequisites: string[];
   is_new: boolean;
+  /** How much of this concept the course teaches: Intro (awareness), Core (normal) or Detailed (in depth). */
+  depth?: 'Intro' | 'Core' | 'Detailed' | '';
+}
+
+// Why one prerequisite link exists. Empty reason/confidence/source mean no support was found (never invented).
+export interface PrerequisiteNote {
+  concept: string;
+  prerequisite: string;
+  reason: string;
+  confidence: number | null;
+  source: string;
+  review: boolean;
 }
 
 // The proposed change to the graph: concepts plus counts of new/matched items.
@@ -23,6 +35,7 @@ export interface GraphDiff {
   topic_links?: DiffTopicLink[];
   relations?: Array<{ source: string; target: string; type: string }>;
   chapter_contexts?: DiffChapterContext[];
+  prerequisite_notes?: PrerequisiteNote[];
 }
 
 // What one chapter says about one concept, with the verbatim book passage it came from (may be empty).
@@ -33,7 +46,7 @@ export interface DiffChapterContext {
   evidence_section?: string;
 }
 
-export type ConceptRelationType = 'PART_OF' | 'EXAMPLE_OF' | 'CONTRASTS_WITH' | 'RELATED_TO';
+export type ConceptRelationType = 'PART_OF' | 'EXAMPLE_OF' | 'CONTRASTS_WITH' | 'RELATED_TO' | 'APPLIED_IN';
 
 export interface ConceptRelation {
   source: string;

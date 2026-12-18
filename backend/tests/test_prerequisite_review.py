@@ -110,3 +110,69 @@ def test_lint_reports_the_mistakes_teachers_found():
     text = " | ".join(lint_graph(items, rels))
     assert "loop" in text and "also a prerequisite of it" in text and "each other's" in text and "'Lonely' has no link" in text
     assert lint_graph(_items({"A": [], "B": ["A"]}), []) == []
+
+
+def test_overview_concept_is_added_for_a_group_of_siblings():
+    from app.content_processing.schemas import TopicConceptLink
+    from app.curriculum.hierarchy import add_overviews
+    items = _items({"Integer Data Types": [], "Floating-Point Data Types": [], "char Data Type": [], "Loops": []})
+    links = [TopicConceptLink(chapter_number=n, topic_name="T", concept_name=c)
+             for n, c in [(2, "Integer Data Types"), (1, "Floating-Point Data Types"), (1, "char Data Type"), (3, "Loops")]]
+    contexts, relations = {}, []
+
+    def propose(payload):
+        assert {p["name"] for p in payload} == set(items)
+        return [{"name": "Data Types", "description": "What kind of value a variable holds.", "relation": "kind_of",
+                 "members": ["integer data types", "Floating-Point Data Types", "char Data Type", "Nope"]},
+                {"name": "Loops", "description": "dup", "relation": "kind_of", "members": ["Loops", "char Data Type"]},
+                {"name": "Lonely", "description": "x", "relation": "kind_of", "members": ["Loops"]}]
+
+    added = add_overviews(items, links, contexts, relations, propose)
+    assert added == ["Data Types"]
+    assert items["Integer Data Types"].prerequisites == ["Data Types"] and items["Data Types"].prerequisites == []
+    assert [(lk.chapter_number, lk.concept_name) for lk in links if lk.concept_name == "Data Types"] == [(1, "Data Types")]
+    assert ("Data Types", 1) in contexts
+    assert sorted((r.source, r.type) for r in relations) == [("Floating-Point Data Types", "EXAMPLE_OF"),
+                                                              ("Integer Data Types", "EXAMPLE_OF"), ("char Data Type", "EXAMPLE_OF")]
+
+    def boom(payload):
+        raise RuntimeError("down")
+
+    assert add_overviews(items, links, contexts, relations, boom) == []
+
+
+def test_prerequisite_notes_carry_reason_confidence_and_flag_doubt():
+    from app.content_processing.schemas import ChapterContextItem, TopicConceptLink
+    from app.curriculum.hierarchy import annotate_prerequisites, depth_from_topic
+    items = _items({"Loops": [], "Nested Loops": ["Loops"], "Recursion": ["Loops"], "Arrays": ["Loops"]})
+    links = [TopicConceptLink(chapter_number=1, topic_name="T", concept_name=n) for n in items]
+    contexts = {("Nested Loops", 1): ChapterContextItem(concept_name="Nested Loops", chapter_number=1, summary="s",
+                                                       evidence="text", evidence_section="Section 5.3")}
+
+    def annotate(batch):
+        by = {(b["concept"]): b["id"] for b in batch}
+        return {by["Nested Loops"]: {"reason": "Needed because a nested loop is a loop inside a loop.", "confidence": 0.95},
+                by["Recursion"]: {"reason": "Needed because ...", "confidence": 0.3},
+                by["Arrays"]: {"reason": "", "confidence": "high"}}
+
+    notes = {n.concept: n for n in annotate_prerequisites(items, contexts, links, annotate)}
+    assert notes["Nested Loops"].confidence == 0.95 and not notes["Nested Loops"].review
+    assert notes["Nested Loops"].source == "Section 5.3"
+    assert notes["Recursion"].review and notes["Recursion"].confidence == 0.3
+    assert notes["Arrays"].reason == "" and notes["Arrays"].confidence is None and notes["Arrays"].review
+
+    def boom(batch):
+        raise RuntimeError("down")
+
+    assert all(n.review and n.confidence is None for n in annotate_prerequisites(items, contexts, links, boom))
+    assert [depth_from_topic(t) for t in ("Introduction to Pointers", "Advanced Recursion", "Loops")] == ["Intro", "Detailed", "Core"]
+
+
+def test_guide_coverage_lists_topics_without_a_real_concept():
+    from app.curriculum.teacher_tools import guide_coverage
+    rows = [{"topic": "Loops", "status": "covered", "concept": "while loop"},
+            {"topic": "Pointers", "status": "covered", "concept": "Pointer Arithmetic"},   # concept does not exist
+            {"topic": "Recursion", "status": "missing", "concept": ""}]
+    out = guide_coverage("guide", ["While Loop", "Variables"], lambda g, n: rows)
+    assert out["covered"] == [{"topic": "Loops", "concept": "While Loop"}]
+    assert out["missing"] == ["Pointers", "Recursion"] and out["checked"] == 3

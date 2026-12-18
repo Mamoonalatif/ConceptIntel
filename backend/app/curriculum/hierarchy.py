@@ -33,7 +33,8 @@ from app.content_processing.generation_service import (
 )
 from app.content_processing.schemas import RELATION_TYPES
 from app.content_processing.schemas import (
-    ChapterContextItem, ConceptDiffItem, ConceptRelationItem, GraphDiff, OutlineChapterItem, OutlineTopicItem, TopicConceptLink,
+    ChapterContextItem, ConceptDiffItem, ConceptRelationItem, GraphDiff, OutlineChapterItem, OutlineTopicItem, PrerequisiteNote,
+    TopicConceptLink,
 )
 from app.curriculum import linking
 from app.curriculum.llm import call_json
@@ -76,6 +77,7 @@ For every distinct concept this text actually TEACHES, return:
     (spelled exactly), each {{"type": ..., "target": ...}}. Types: PART_OF (this concept is
     a component of the target), EXAMPLE_OF (this concept is a specific instance of the
     target), CONTRASTS_WITH (a commonly confused or opposite alternative to the target),
+    APPLIED_IN (this concept is mainly used when doing the target),
     RELATED_TO (strongly connected but none of the above). Only links the text supports;
     empty is common and fine. Never repeat a prerequisite as a relation.
 
@@ -540,6 +542,8 @@ in the batch return:
 - "kind_of": the broader concept this is a kind or example of, or null (C++ is a kind of Programming Language; a
   text file is a kind of data file).
 - "part_of": the larger whole this is a component of, or null (Input Devices are part of Computer Hardware).
+- "applied_in": ONE other concept where this one is mainly used or applied, or null (Arrays are applied in Sorting).
+  Only when the use is clear and it is not already a prerequisite either way.
 Kind-of and part-of describe what a concept IS; "needs" describes what must be learned first. They can overlap on
 purpose: when a learner should meet the overview before its pieces, list the whole/broader concept in BOTH (Computer
 Hardware is needed before the CPU and Main Memory, and they are part of it; Computer Programming before Programming
@@ -550,7 +554,7 @@ needs that thing first (reading a file needs opening the file).
 Never name the concept itself, never use a name that is not in the list, and never ask for something that itself
 depends on this concept.
 
-Respond ONLY with JSON: {{"results": [{{"concept": "name", "needs": [], "kind_of": null, "part_of": null}}]}}
+Respond ONLY with JSON: {{"results": [{{"concept": "name", "needs": [], "kind_of": null, "part_of": null, "applied_in": null}}]}}
 with one entry for EVERY concept in the batch."""
 
 REFINE_BATCH = 30
@@ -612,7 +616,7 @@ def refine_graph(new_items: Dict[str, ConceptDiffItem], chapter_of: Dict[str, in
             continue
         for c, r in answers.items():
             external = [p for p in new_items[c].prerequisites if p not in new_items]
-            for key, rel_type in (("kind_of", "EXAMPLE_OF"), ("part_of", "PART_OF")):
+            for key, rel_type in (("kind_of", "EXAMPLE_OF"), ("part_of", "PART_OF"), ("applied_in", "APPLIED_IN")):
                 parent = by_lower.get(str(r.get(key) or "").strip().lower())
                 if parent and parent != c:
                     relations.append(ConceptRelationItem(source=c, target=parent, type=rel_type))
@@ -661,6 +665,177 @@ def drop_non_concepts(new_items: Dict[str, ConceptDiffItem], links: List[Any],
         del contexts[key]
     logger.info("Dropped %d non-concept(s): %s", len(gone), sorted(gone))
     return sorted(gone)
+
+
+GROUP_PROMPT = """You are a strict teacher of the course "{course}" tidying a concept graph.
+Below are concepts (name, chapter, short description, and the broader concept it already belongs to, if any).
+Find groups of 2 to 8 concepts that are kinds of, or parts of, ONE broader idea that is NOT in the list yet, for
+example Integer, Floating-Point, char and bool are kinds of "Data Types"; if, switch and the conditional operator are
+forms of "Decision Making". For each group return:
+- "name": the broader idea (short, title case, not already a name in the list, not one of its members),
+- "description": one or two sentences defining it for a beginner,
+- "relation": "kind_of" when members are kinds of it, "part_of" when they are components of it,
+- "members": exact names from the list.
+Only propose a group when the broader idea is a real concept a teacher would name; skip loose collections. Skip
+members that already belong to a broader concept in the list. Return at most 12 groups.
+
+Respond ONLY with JSON: {{"groups": [{{"name": "", "description": "", "relation": "kind_of", "members": []}}]}}"""
+
+GROUP_BATCH = 120
+MAX_GROUPS = 15
+
+
+def _default_group(items: List[Dict[str, Any]], course: str = "") -> List[Dict[str, Any]]:
+    """items: [{name, chapter, desc, parent}] -> groups as the model proposed them (may be empty)."""
+    out: List[Dict[str, Any]] = []
+    for start in range(0, len(items), GROUP_BATCH):
+        chunk = items[start:start + GROUP_BATCH]
+        user = "\n".join(
+            f"- {i['name']} (ch {i['chapter']}): {i['desc']}" + (f" [already part/kind of {i['parent']}]" if i.get("parent") else "")
+            for i in chunk)
+        data = call_json(GROUP_PROMPT.format(course=course or "this course"), user, max_tokens=3000)
+        rows = data.get("groups") if isinstance(data, dict) else None
+        out += [g for g in rows if isinstance(g, dict)] if isinstance(rows, list) else []
+    return out
+
+
+def add_overviews(new_items: Dict[str, ConceptDiffItem], links: List[Any], contexts: Dict[tuple, Any],
+                  relations: List[ConceptRelationItem],
+                  propose: Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]) -> List[str]:
+    """Adds a broader 'overview' concept for groups of sibling concepts that have none (Data Types above Integer,
+    Floating-Point, char, bool). Every member then needs the overview first and is marked as a kind/part of it. The
+    overview sits in the earliest chapter and topic of its members and needs nothing itself, so it can never create a
+    loop. Never raises; a bad or empty answer adds nothing. Returns the names added."""
+    first: Dict[str, int] = {}
+    topic_of: Dict[tuple, str] = {}
+    for lk in links:
+        first[lk.concept_name] = min(lk.chapter_number, first.get(lk.concept_name, lk.chapter_number))
+        topic_of.setdefault((lk.concept_name, lk.chapter_number), lk.topic_name)
+    parent_of = {r.source: r.target for r in relations if r.type in ("PART_OF", "EXAMPLE_OF")}
+    payload = [{"name": n, "chapter": first.get(n, 0), "desc": _text(i.description, 90), "parent": parent_of.get(n, "")}
+               for n, i in new_items.items()]
+    try:
+        groups = propose(payload) or []
+    except Exception as e:  # noqa: BLE001 - an improvement pass, never a reason to lose the run
+        logger.warning("Overview grouping skipped: %s", e)
+        return []
+    by_lower = {n.lower(): n for n in new_items}
+    taken = {_dedup_key(n) for n in new_items}
+    added: List[str] = []
+    for g in groups[:MAX_GROUPS]:
+        name = _text(g.get("name"), 80).strip()
+        desc = _text(g.get("description"), 400).strip()
+        members = []
+        for raw in g.get("members") or []:
+            m = by_lower.get(str(raw).strip().lower())
+            if m and m not in members and m not in added and m.lower() != name.lower():
+                members.append(m)
+        if not name or not desc or _dedup_key(name) in taken or not 2 <= len(members) <= 8:
+            continue
+        rel_type = "PART_OF" if str(g.get("relation")) == "part_of" else "EXAMPLE_OF"
+        chapter = min(first.get(m, 0) for m in members)
+        if chapter <= 0:
+            continue
+        topic = next((topic_of[(m, chapter)] for m in members if (m, chapter) in topic_of), None)
+        if topic is None:
+            continue
+        outcome = f"After studying this, students will be able to explain {name} and tell its parts apart."
+        new_items[name] = ConceptDiffItem(name=name, description=desc, difficulty="Easy", importance_score=6, depth="Core",
+                                          learning_outcomes=outcome, prerequisites=[], is_new=True)
+        taken.add(_dedup_key(name))
+        added.append(name)
+        links.append(TopicConceptLink(chapter_number=chapter, topic_name=topic, concept_name=name))
+        contexts[(name, chapter)] = ChapterContextItem(concept_name=name, chapter_number=chapter, summary=desc,
+                                                       learning_outcomes=outcome)
+        for m in members:
+            if name not in new_items[m].prerequisites:
+                new_items[m].prerequisites.append(name)
+            relations[:] = [r for r in relations if not ({r.source, r.target} == {m, name})]
+            relations.append(ConceptRelationItem(source=m, target=name, type=rel_type))
+    if added:
+        logger.info("Added %d overview concept(s): %s", len(added), added)
+    return added
+
+
+_DEPTH_INTRO = re.compile(r"\b(intro(duction)?|overview|brief(ly)?|basics?|basic|awareness|survey|orientation|history)\b", re.I)
+_DEPTH_DETAILED = re.compile(r"\b(advanced|in[- ]depth|detailed|deep dive|mastery|comprehensive)\b", re.I)
+
+
+def depth_from_topic(topic: str) -> str:
+    """How deeply the course goes, read from the outline's own wording for the topic: "Introduction to ...",
+    "Overview of ..." -> Intro; "Advanced ...", "In-depth ..." -> Detailed; anything else -> Core. The teacher can
+    change it per concept in the review window."""
+    t = topic or ""
+    if _DEPTH_DETAILED.search(t):
+        return "Detailed"
+    if _DEPTH_INTRO.search(t):
+        return "Intro"
+    return "Core"
+
+
+NOTE_PROMPT = """You are a strict teacher of the course "{course}". For each proposed prerequisite link decide how well
+"needs" is a real, hard prerequisite of "concept", and say why in ONE short sentence that starts with "Needed because".
+Give "confidence" from 0 to 1: 0.9+ means a learner clearly cannot follow "concept" without "needs"; 0.5 means it is
+a helpful lead-in but arguable; below 0.4 means you doubt it. Be honest: a doubtful link must get a low number.
+
+Respond ONLY with JSON: {{"results": [{{"id": 0, "reason": "Needed because ...", "confidence": 0.8}}]}} with one entry for every id."""
+
+NOTE_BATCH = 40
+REVIEW_BELOW = 0.6
+
+
+def _default_annotate(items: List[Dict[str, str]], course: str = "") -> Dict[int, Dict[str, Any]]:
+    """items: [{id, concept, concept_desc, needs, needs_desc}] -> {id: {reason, confidence}}."""
+    user = "\n\n".join(
+        f"id={i['id']}\nconcept: {i['concept']} ({i['concept_desc']})\nneeds: {i['needs']} ({i['needs_desc']})" for i in items)
+    data = call_json(NOTE_PROMPT.format(course=course or "this course"), user, max_tokens=4000)
+    out: Dict[int, Dict[str, Any]] = {}
+    for r in (data.get("results") or []) if isinstance(data, dict) else []:
+        if isinstance(r, dict) and isinstance(r.get("id"), int):
+            out[r["id"]] = r
+    return out
+
+
+def annotate_prerequisites(new_items: Dict[str, ConceptDiffItem], contexts: Dict[tuple, Any], links: List[Any],
+                           annotate: Callable[[List[Dict[str, str]]], Dict[int, Dict[str, Any]]]) -> List[PrerequisiteNote]:
+    """One note per prerequisite link: why it exists, how sure the reviewer is (0-1) and the book section the
+    dependent concept was taken from. Nothing is invented: when the model gives no answer, or an unusable one, the
+    reason and confidence stay empty and the link is flagged for the teacher; the book section is only ever copied
+    from the extraction's own evidence, otherwise left empty. Links with confidence below REVIEW_BELOW are flagged.
+    Never raises. Links to concepts that are not part of this run (already in the graph) get no note."""
+    first: Dict[str, int] = {}
+    for lk in links:
+        first[lk.concept_name] = min(lk.chapter_number, first.get(lk.concept_name, lk.chapter_number))
+
+    def section(concept: str) -> str:
+        ctx = contexts.get((concept, first.get(concept, 0)))
+        if not ctx or not getattr(ctx, "evidence", ""):
+            return ""  # no book passage behind the concept, so no reference
+        return _text(getattr(ctx, "evidence_section", ""), 120) or f"Chapter {first[concept]}"
+
+    edges = [(c, p) for c, item in new_items.items() for p in item.prerequisites if p in new_items]
+    notes: List[PrerequisiteNote] = []
+    for start in range(0, len(edges), NOTE_BATCH):
+        batch = edges[start:start + NOTE_BATCH]
+        items = [{"id": i, "concept": c, "concept_desc": _text(new_items[c].description, 140),
+                  "needs": p, "needs_desc": _text(new_items[p].description, 140)} for i, (c, p) in enumerate(batch)]
+        try:
+            answers = annotate(items) or {}
+        except Exception as e:  # noqa: BLE001 - an annotation is never a reason to lose the run
+            logger.warning("Prerequisite notes skipped for a batch of %d links: %s", len(batch), e)
+            answers = {}
+        for i, (c, p) in enumerate(batch):
+            a = answers.get(i) or {}
+            reason = _text(a.get("reason"), 220).strip()
+            try:
+                conf = max(0.0, min(1.0, float(a.get("confidence"))))
+            except (TypeError, ValueError):
+                conf = None
+            if not reason or conf is None:
+                reason, conf = "", None
+            notes.append(PrerequisiteNote(concept=c, prerequisite=p, reason=reason, confidence=conf, source=section(c),
+                                          review=conf is None or conf < REVIEW_BELOW))
+    return notes
 
 
 def lint_graph(new_items: Dict[str, ConceptDiffItem], relations: List[ConceptRelationItem]) -> List[str]:
@@ -791,6 +966,8 @@ def build_hierarchy_diff(
     high_threshold: Optional[float] = None,
     check_prereqs: Optional[Callable[[List[Dict[str, str]]], Dict[int, bool]]] = None,
     refine: Optional[Callable[[List[str], List[Dict[str, Any]]], List[Dict[str, Any]]]] = None,
+    group: Optional[Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]] = None,
+    annotate: Optional[Callable[[List[Dict[str, str]]], Dict[int, Dict[str, Any]]]] = None,
 ) -> GraphDiff:
     """Turns per-chapter candidates into a reviewable diff.
 
@@ -854,6 +1031,7 @@ def build_hierarchy_diff(
                     learning_outcomes=_text(cand.get("learning_outcomes"), 300),
                     prerequisites=[],
                     is_new=True,
+                    depth=depth_from_topic(topic),
                 )
                 pool.append(linking.Entry(canonical, cand.get("description", "")))
                 desc_by_name[canonical] = cand.get("description") or ""
@@ -929,10 +1107,18 @@ def build_hierarchy_diff(
         relationship_count = sum(len(i.prerequisites) for i in new_items.values())
         relations = reconcile_relations(relations, typed, new_items)
 
+    if group:
+        if add_overviews(new_items, links, contexts, relations, group):
+            for lk in links:
+                first_chapter[lk.concept_name] = min(lk.chapter_number, first_chapter.get(lk.concept_name, lk.chapter_number))
+            clean_prerequisites(new_items, first_chapter)
+            relationship_count = sum(len(i.prerequisites) for i in new_items.values())
+
     # a dropped concept must not survive as the end of a relation
     valid = set(new_items) | set(known_names.values())
     relations = [r for r in relations if r.source in valid and r.target in valid]
     lint_graph(new_items, relations)
+    notes = annotate_prerequisites(new_items, contexts, links, annotate) if annotate else []
 
     return GraphDiff(
         concepts=list(new_items.values()),
@@ -950,6 +1136,7 @@ def build_hierarchy_diff(
         topic_links=links,
         chapter_contexts=list(contexts.values()),
         relations=relations,
+        prerequisite_notes=notes,
     )
 
 

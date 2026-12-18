@@ -67,11 +67,13 @@ class ConceptNodeMixin:
                       c.importance_score = row.importance_score,
                       c.learning_outcomes = row.learning_outcomes,
                       c.material = row.material,
+                      c.depth = row.depth,
                       c.id = row.node_id
         ON MATCH SET  c.description = row.description,
                       c.difficulty = row.difficulty,
                       c.importance_score = row.importance_score,
-                      c.learning_outcomes = row.learning_outcomes
+                      c.learning_outcomes = row.learning_outcomes,
+                      c.depth = coalesce(nullIf(row.depth, ''), c.depth)
         """
         rows = [
             {
@@ -81,6 +83,7 @@ class ConceptNodeMixin:
                 "importance_score": c.get("importance_score", 5),
                 "learning_outcomes": c.get("learning_outcomes") or "",
                 "material": c.get("material") or "",
+                "depth": c.get("depth") or "",
                 "node_id": build_node_id(catalog_id, c["name"]),
             }
             for c in concepts

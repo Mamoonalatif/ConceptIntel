@@ -72,6 +72,12 @@ export interface BookMapProposal {
   mapping: { chapter_id: number; number: number; title: string; book_chapters: number[] }[];
 }
 
+export interface GuideCoverage {
+  checked: number;
+  covered: Array<{ topic: string; concept: string }>;
+  missing: string[];
+}
+
 export const curriculumService = {
   getOutline: async (courseId: number): Promise<OutlineState> => {
     const res = await api.get(`/curriculum/${courseId}/outline`);
@@ -142,6 +148,11 @@ export const curriculumService = {
     URL.revokeObjectURL(url);
   },
   // Deletes this course's failed runs (they produced nothing). Returns how many were removed.
+  // One AI call: which topics of the uploaded course guide have no approved concept.
+  checkGuideCoverage: async (courseId: number): Promise<GuideCoverage> => {
+    const res = await api.post(`/curriculum/${courseId}/guide-coverage`, undefined, { timeout: 90000 });
+    return res.data;
+  },
   clearFailedRuns: async (courseId: number): Promise<{ removed: number }> => {
     const res = await api.delete(`/curriculum/${courseId}/failed-runs`);
     return res.data;

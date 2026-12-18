@@ -36,6 +36,7 @@ import {
 import { EmptyStateIllustration } from '../components/illustrations';
 import { FoxSpinner } from '../components/FoxSpinner';
 import { ConceptEvidence } from '../components/ConceptEvidence';
+import PrerequisiteNotes from '../components/PrerequisiteNotes';
 import { ConceptCoverageReport } from '../components/ConceptCoverageReport';
 
 // The course page's sections. Declared once, outside the component, so the tab bar
@@ -159,6 +160,8 @@ const CourseDetail: React.FC = () => {
   const [removedConcepts, setRemovedConcepts] = useState<Set<string>>(new Set());
   const [conceptSearch, setConceptSearch] = useState('');
   const [onlyNoPassage, setOnlyNoPassage] = useState(false);
+  const [onlyDoubtful, setOnlyDoubtful] = useState(false);
+  const [depthEdits, setDepthEdits] = useState<Record<string, 'Intro' | 'Core' | 'Detailed'>>({});
   // Teacher's decision per "extra" topic (in the book but not the outline), keyed "chapter|topic":
   // keep it (optionally renamed) or merge its concepts into one of the chapter's outline topics.
   // Whether the outline is approved: then chapter-based generation (step 3 above) is THE way to generate, and the
@@ -386,10 +389,10 @@ const CourseDetail: React.FC = () => {
       // goes on to the coordinator (links pointing at a removed concept go too).
       let editedDiff: GraphDiff | undefined;
       const hasTopicEdits = Object.values(extraTopicEdits).some((e) => e.mergeInto || e.name);
-      if (action === 'confirm' && (removedConcepts.size > 0 || hasTopicEdits)) {
+      if (action === 'confirm' && (removedConcepts.size > 0 || hasTopicEdits || Object.keys(depthEdits).length > 0)) {
         const kept = reviewRevision.diff.concepts
           .filter((c) => !removedConcepts.has(c.name))
-          .map((c) => ({ ...c, prerequisites: c.prerequisites.filter((p) => !removedConcepts.has(p)) }));
+          .map((c) => ({ ...c, depth: depthEdits[c.name] ?? c.depth, prerequisites: c.prerequisites.filter((p) => !removedConcepts.has(p)) }));
         editedDiff = {
           ...reviewRevision.diff,
           concepts: kept,
@@ -398,6 +401,8 @@ const CourseDetail: React.FC = () => {
           // A relation pointing at a concept the teacher removed goes with it.
           relations: (reviewRevision.diff.relations || []).filter(
             (r) => !removedConcepts.has(r.source) && !removedConcepts.has(r.target)),
+          prerequisite_notes: (reviewRevision.diff.prerequisite_notes || []).filter(
+            (n) => !removedConcepts.has(n.concept) && !removedConcepts.has(n.prerequisite)),
         };
         if (editedDiff.chapters && editedDiff.topic_links) {
           const key = (ch: number, topic: string) => `${ch}|${topic}`;
@@ -428,6 +433,8 @@ const CourseDetail: React.FC = () => {
       setReviewRevision(null);
       setReviewNotes('');
       setRemovedConcepts(new Set());
+      setDepthEdits({});
+      setOnlyDoubtful(false);
     setExtraTopicEdits({});
       const jobsData = await contentProcessingService.listJobsForCourse(idNum);
       setPipelineJobs(jobsData);
@@ -1295,8 +1302,10 @@ const CourseDetail: React.FC = () => {
               {(() => {
                 const ctxs = reviewRevision.diff.chapter_contexts || [];
                 const hasPassage = (name: string) => ctxs.some((c) => c.concept_name === name && c.evidence);
+                const doubtful = new Set((reviewRevision.diff.prerequisite_notes || []).filter((n) => n.review).map((n) => n.concept));
                 const shown = reviewRevision.diff.concepts.filter((c) =>
-                  c.name.toLowerCase().includes(conceptSearch.trim().toLowerCase()) && (!onlyNoPassage || !hasPassage(c.name)));
+                  c.name.toLowerCase().includes(conceptSearch.trim().toLowerCase()) && (!onlyNoPassage || !hasPassage(c.name))
+                  && (!onlyDoubtful || doubtful.has(c.name)));
                 const noPassage = reviewRevision.diff.concepts.filter((c) => !hasPassage(c.name)).length;
                 return (
                   <div className="flex items-center gap-2 flex-wrap text-[12px]">
@@ -1308,6 +1317,19 @@ const CourseDetail: React.FC = () => {
                         Only without a book passage ({noPassage})
                       </label>
                     )}
+                    {doubtful.size > 0 && (
+                      <label className="inline-flex items-center gap-1.5 text-text-secondary">
+                        <input type="checkbox" checked={onlyDoubtful} onChange={(e) => setOnlyDoubtful(e.target.checked)} />
+                        Only doubtful links ({(reviewRevision.diff.prerequisite_notes || []).filter((n) => n.review).length} links on {doubtful.size} concepts)
+                      </label>
+                    )}
+                    <select value="" aria-label="Set the depth of every shown concept"
+                      onChange={(e) => { const v = e.target.value as 'Intro' | 'Core' | 'Detailed'; if (!v) return;
+                        setDepthEdits((prev) => ({ ...prev, ...Object.fromEntries(shown.map((c) => [c.name, v])) })); }}
+                      className="px-2 py-1.5 rounded-lg border border-border bg-background text-text-primary">
+                      <option value="">Set depth of shown…</option>
+                      <option value="Intro">Intro</option><option value="Core">Core</option><option value="Detailed">Detailed</option>
+                    </select>
                     <span className="text-text-muted">Showing {shown.length} of {reviewRevision.diff.concepts.length}</span>
                     {shown.length > 0 && shown.length < reviewRevision.diff.concepts.length && (
                       <button type="button" className="font-semibold text-text-muted hover:text-rose-500 underline"
@@ -1328,12 +1350,20 @@ const CourseDetail: React.FC = () => {
               {reviewRevision.diff.concepts.filter((c) => {
                 const ctxs = reviewRevision.diff.chapter_contexts || [];
                 const has = ctxs.some((x) => x.concept_name === c.name && x.evidence);
-                return c.name.toLowerCase().includes(conceptSearch.trim().toLowerCase()) && (!onlyNoPassage || !has);
+                const doubt = (reviewRevision.diff.prerequisite_notes || []).some((n) => n.concept === c.name && n.review);
+                return c.name.toLowerCase().includes(conceptSearch.trim().toLowerCase()) && (!onlyNoPassage || !has)
+                  && (!onlyDoubtful || doubt);
               }).map((concept, i) => (
                 <div key={i} className={`bg-background border border-border rounded-xl p-4 ${removedConcepts.has(concept.name) ? 'opacity-50' : ''}`}>
                   <div className="flex items-center justify-between gap-2">
                     <p className={`font-semibold text-text-primary text-sm ${removedConcepts.has(concept.name) ? 'line-through' : ''}`}>{concept.name}</p>
                     <div className="flex items-center gap-2">
+                      <select value={depthEdits[concept.name] ?? concept.depth ?? 'Core'} aria-label={`How deeply the course teaches ${concept.name}`}
+                        title="Intro: awareness only · Core: the normal level · Detailed: in depth"
+                        onChange={(e) => setDepthEdits((prev) => ({ ...prev, [concept.name]: e.target.value as 'Intro' | 'Core' | 'Detailed' }))}
+                        className="text-[11px] font-semibold px-1.5 py-0.5 rounded-full border border-border bg-background text-text-secondary">
+                        <option value="Intro">Intro</option><option value="Core">Core</option><option value="Detailed">Detailed</option>
+                      </select>
                       <span className={
                         concept.difficulty === 'Easy' ? 'badge-easy' :
                         concept.difficulty === 'Hard' ? 'badge-hard' : 'badge-medium'
@@ -1356,10 +1386,8 @@ const CourseDetail: React.FC = () => {
                   <ConceptEvidence conceptName={concept.name} contexts={reviewRevision.diff.chapter_contexts} />
                   <div className="flex items-center justify-between mt-2 text-[12px] text-text-muted">
                     <span>Importance: {concept.importance_score}/10</span>
-                    {concept.prerequisites.length > 0 && (
-                      <span>Prerequisites: {concept.prerequisites.join(', ')}</span>
-                    )}
                   </div>
+                  <PrerequisiteNotes concept={concept.name} prerequisites={concept.prerequisites} notes={reviewRevision.diff.prerequisite_notes} />
                 </div>
               ))}
 

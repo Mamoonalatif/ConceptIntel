@@ -1600,6 +1600,11 @@
    },
    "ConceptDiffItem": {
     "properties": {
+     "depth": {
+      "default": "",
+      "title": "Depth",
+      "type": "string"
+     },
      "description": {
       "title": "Description",
       "type": "string"
@@ -4490,6 +4495,14 @@
       "title": "New Relationship Count",
       "type": "integer"
      },
+     "prerequisite_notes": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/PrerequisiteNote"
+      },
+      "title": "Prerequisite Notes",
+      "type": "array"
+     },
      "relations": {
       "default": [],
       "items": {
@@ -4550,6 +4563,14 @@
       "default": 0,
       "title": "New Relationship Count",
       "type": "integer"
+     },
+     "prerequisite_notes": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/PrerequisiteNote"
+      },
+      "title": "Prerequisite Notes",
+      "type": "array"
      },
      "relations": {
       "default": [],
@@ -6346,6 +6367,51 @@
      "courses"
     ],
     "title": "PlatformOverviewResponse",
+    "type": "object"
+   },
+   "PrerequisiteNote": {
+    "description": "Why one prerequisite link exists, so a teacher can check it: a short reason, how sure the reviewer was\n(0-1) and the book section the dependent concept comes from. Empty fields mean \"no support found\" - never\ninvented. `review` marks a link worth a second look (low confidence or no answer).",
+    "properties": {
+     "concept": {
+      "title": "Concept",
+      "type": "string"
+     },
+     "confidence": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Confidence"
+     },
+     "prerequisite": {
+      "title": "Prerequisite",
+      "type": "string"
+     },
+     "reason": {
+      "default": "",
+      "title": "Reason",
+      "type": "string"
+     },
+     "review": {
+      "default": false,
+      "title": "Review",
+      "type": "boolean"
+     },
+     "source": {
+      "default": "",
+      "title": "Source",
+      "type": "string"
+     }
+    },
+    "required": [
+     "concept",
+     "prerequisite"
+    ],
+    "title": "PrerequisiteNote",
     "type": "object"
    },
    "ProgramCoordinatorAssignRequest": {
@@ -19104,6 +19170,52 @@
      }
     ],
     "summary": "Generate Concepts",
+    "tags": [
+     "Curriculum"
+    ]
+   }
+  },
+  "/api/curriculum/{course_id}/guide-coverage": {
+   "post": {
+    "description": "Compares the uploaded course guide/outline with the approved concepts and lists the guide topics that have\nno concept. One AI call; the teacher clicks the button, so it never runs by itself.",
+    "operationId": "check_guide_coverage_api_curriculum__course_id__guide_coverage_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Check Guide Coverage",
     "tags": [
      "Curriculum"
     ]

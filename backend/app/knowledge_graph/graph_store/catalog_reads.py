@@ -35,7 +35,8 @@ class CatalogGraphReadMixin:
                c.difficulty AS difficulty, c.catalog_id AS catalog_id,
                c.importance_score AS importance_score,
                c.learning_outcomes AS learning_outcomes,
-               c.material AS material
+               c.material AS material,
+               c.depth AS depth
         """
         hit = GRAPH_CACHE.get(catalog_id)
         if hit and time.monotonic() - hit[0] < GRAPH_CACHE_TTL:
@@ -45,13 +46,17 @@ class CatalogGraphReadMixin:
 
         rel_query = """
         MATCH (src:Concept {catalog_id: $catalog_id})-[r:PREREQUISITE]->(tgt:Concept {catalog_id: $catalog_id})
-        RETURN src.id AS source, tgt.id AS target
+        RETURN src.id AS source, tgt.id AS target, r.reason AS reason, r.confidence AS confidence,
+               r.source AS source_ref, r.needs_review AS needs_review
         """
         edges_res = self.query(rel_query, {"catalog_id": catalog_id}, raise_on_error=strict)
 
         graph = {
             "nodes": nodes_res,
-            "edges": [{"id": f"{e['source']}->{e['target']}", "source": e["source"], "target": e["target"]} for e in edges_res]
+            "edges": [{"id": f"{e['source']}->{e['target']}", "source": e["source"], "target": e["target"],
+                       "reason": e.get("reason") or "", "confidence": e.get("confidence"),
+                       "source_ref": e.get("source_ref") or "", "needs_review": bool(e.get("needs_review"))}
+                      for e in edges_res]
         }
         if nodes_res:  # never cache an empty result: it may just mean Neo4j was briefly unreachable
             GRAPH_CACHE[catalog_id] = (time.monotonic(), {"nodes": [dict(n) for n in nodes_res], "edges": [dict(e) for e in graph["edges"]]})
