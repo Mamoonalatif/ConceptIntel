@@ -541,6 +541,9 @@ in the batch return:
   text file is a kind of data file).
 - "part_of": the larger whole this is a component of, or null (Input Devices are part of Computer Hardware).
 Kind-of and part-of are NOT prerequisites: never put the same concept in "needs" and in "kind_of"/"part_of".
+Teaching order: a general idea comes before its specific forms (Iteration before the while loop); something is
+defined with its data type, so data types come before a variable definition; a technique that works on a thing
+needs that thing first (reading a file needs opening the file).
 Never name the concept itself, never use a name that is not in the list, and never ask for something that itself
 depends on this concept.
 
@@ -617,6 +620,46 @@ def refine_graph(new_items: Dict[str, ConceptDiffItem], chapter_of: Dict[str, in
     added = sum(len(set(i.prerequisites) - set(before[n])) for n, i in new_items.items())
     removed = sum(len(set(before[n]) - set(i.prerequisites)) for n, i in new_items.items())
     return relations, {"added": added, "removed": removed}
+
+
+_NON_CONCEPT = re.compile(r"^(case study\b|common .*errors?$|chapter summary|review questions?|key terms?\b)", re.I)
+
+
+def _stem(word: str) -> str:
+    return word.lower().rstrip("s")
+
+
+def drop_non_concepts(new_items: Dict[str, ConceptDiffItem], links: List[Any],
+                      contexts: Dict[tuple, Any]) -> List[str]:
+    """Deterministic clean-up of things a teacher would never accept as concepts: chapter-summary headings
+    ("Case Study: ...", "Common Program Errors") and a combined name that only repeats two concepts that already exist
+    separately ("Break and Continue Statements" next to "Break Statement" and "Continue Statement").
+    Removes them from the concepts, topic links, chapter contexts and everyone's prerequisites. Returns the names."""
+    names = list(new_items)
+    drop = [n for n in names if _NON_CONCEPT.search(n.strip())]
+    for n in names:
+        parts = re.split(r"\s+and\s+", n, maxsplit=1, flags=re.I)
+        words = n.split()
+        if len(parts) != 2 or len(words) < 3 or n in drop:
+            continue
+        suffix = _stem(words[-1])
+        first = parts[0].strip().lower()
+        second = re.sub(r"\s+\w+$", "", parts[1].strip()).lower() if len(parts[1].split()) > 1 else parts[1].strip().lower()
+        others = [o for o in names if o != n and o not in drop and _stem(o.split()[-1]) == suffix]
+        if any(o.lower().startswith(first) for o in others) and any(o.lower().startswith(second) for o in others):
+            drop.append(n)
+    if not drop:
+        return []
+    gone = set(drop)
+    for n in gone:
+        new_items.pop(n, None)
+    for item in new_items.values():
+        item.prerequisites = [p for p in item.prerequisites if p not in gone]
+    links[:] = [lk for lk in links if lk.concept_name not in gone]
+    for key in [k for k in contexts if k[0] in gone]:
+        del contexts[key]
+    logger.info("Dropped %d non-concept(s): %s", len(gone), sorted(gone))
+    return sorted(gone)
 
 
 def reconcile_relations(relations: List[ConceptRelationItem], typed: List[ConceptRelationItem],
@@ -827,6 +870,8 @@ def build_hierarchy_diff(
                 new_items[canonical].prerequisites.append(pc)
                 relationship_count += 1
 
+    drop_non_concepts(new_items, links, contexts)
+
     first_chapter: Dict[str, int] = {}
     for lk in links:
         first_chapter[lk.concept_name] = min(lk.chapter_number, first_chapter.get(lk.concept_name, lk.chapter_number))
@@ -847,6 +892,10 @@ def build_hierarchy_diff(
         typed, _changes = refine_graph(new_items, first_chapter, refine)
         relationship_count = sum(len(i.prerequisites) for i in new_items.values())
         relations = reconcile_relations(relations, typed, new_items)
+
+    # a dropped concept must not survive as the end of a relation
+    valid = set(new_items) | set(known_names.values())
+    relations = [r for r in relations if r.source in valid and r.target in valid]
 
     return GraphDiff(
         concepts=list(new_items.values()),

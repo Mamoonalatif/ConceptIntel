@@ -68,3 +68,18 @@ def test_refine_keeps_graph_when_the_answer_is_bad():
 
     assert refine_graph(items, chapters, boom)[1] == {"added": 0, "removed": 0}
     assert items["C"].prerequisites == ["B"]
+
+
+def test_non_concepts_and_combined_duplicates_are_dropped():
+    from app.content_processing.schemas import TopicConceptLink
+    from app.curriculum.hierarchy import drop_non_concepts
+    items = _items({"Break Statement": [], "Continue Statement": [], "Break and Continue Statements": [],
+                    "Increment and Decrement Operators": [], "Case Study: Calculating an Average": [],
+                    "Common Program Errors": [], "Loops": ["Break and Continue Statements", "Break Statement"]})
+    links = [TopicConceptLink(chapter_number=4, topic_name="T", concept_name=n) for n in items]
+    contexts = {(n, 4): object() for n in items}
+    dropped = drop_non_concepts(items, links, contexts)
+    assert dropped == ["Break and Continue Statements", "Case Study: Calculating an Average", "Common Program Errors"]
+    assert "Increment and Decrement Operators" in items          # a real combined concept stays
+    assert items["Loops"].prerequisites == ["Break Statement"]
+    assert all(lk.concept_name in items for lk in links) and all(k[0] in items for k in contexts)
