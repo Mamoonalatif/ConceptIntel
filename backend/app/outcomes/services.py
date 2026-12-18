@@ -352,13 +352,17 @@ def auto_extract_clos_for_course(db: Session, course_id: int, created_by_id: int
     # subject belongs to a program that already has some defined. Never invents a
     # new PLO - see ai_service.suggest_clo_plo_links.
     plo_links_created = 0
-    if created:
+    # Existing CLOs that never got a PLO link (they were created before the program's PLOs existed, or before this
+    # step ran) are linked now too, so the CLO -> PLO -> GA view is not left empty.
+    linked = {r[0] for r in db.query(CLOPLOMap.clo_id).distinct()}
+    to_link = created + [c for c in existing if c.id not in linked and c not in created]
+    if to_link:
         catalog_entry = course.catalog_entry
         program_id = catalog_entry.program_id if catalog_entry else None
         plos = db.query(PLO).filter(PLO.program_id == program_id).all() if program_id else []
         if plos:
             try:
-                clo_payload = [{"id": c.id, "code": c.code, "title": c.title, "description": c.description or ""} for c in created]
+                clo_payload = [{"id": c.id, "code": c.code, "title": c.title, "description": c.description or ""} for c in to_link]
                 plo_payload = [{"id": p.id, "code": p.code, "title": p.title, "description": p.description or ""} for p in plos]
                 mapping = ai_service.suggest_clo_plo_links(clo_payload, plo_payload)
                 for clo_id, plo_ids in mapping.items():

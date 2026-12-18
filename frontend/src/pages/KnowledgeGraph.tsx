@@ -54,6 +54,7 @@ interface Concept {
 // ── Node Difficulty → Light Theme Badge Classes ──
 // Maps a difficulty label to the Tailwind classes used for node fill, border and badges.
 // Look of each typed relation in the detailed view (dashed so they read as secondary to prerequisites).
+const COURSE_ROOT_ID = '__course_root__';
 const RELATION_STYLES: Record<ConceptRelationType, { label: string; color: string }> = {
   PART_OF: { label: 'part of', color: '#0d9488' },
   EXAMPLE_OF: { label: 'example of', color: '#d97706' },
@@ -314,6 +315,29 @@ const KnowledgeGraphInner: React.FC = () => {
         style: { strokeWidth: 1.25, stroke: '#94a3b8', strokeOpacity: 0.65 },
       }));
 
+      // One root for the whole course, exactly as in the review window's preview: every concept that needs
+      // nothing else hangs from it, so the approved graph reads as the same tree the teacher approved instead
+      // of a wide row of unconnected starting concepts. Display only - it is not stored in the graph.
+      const hasPrereq = new Set<string>(flowEdges.map((e) => e.target));
+      const topConcepts = flowNodes.filter((n) => !hasPrereq.has(n.id));
+      if (topConcepts.length > 1) {
+        flowNodes.push({
+          id: COURSE_ROOT_ID,
+          data: { label: <span className="text-[13px] font-bold leading-tight text-center px-2 text-white">{courseData.name}</span> },
+          type: 'default',
+          position: { x: 0, y: 0 },
+          sourcePosition: Position.Bottom,
+          targetPosition: Position.Top,
+          draggable: false,
+          connectable: false,
+          className: 'flex items-center justify-center w-32 h-32 rounded-full border-4 bg-indigo-500 border-indigo-700 shadow-md',
+        });
+        topConcepts.forEach((n) => flowEdges.push({
+          id: `${COURSE_ROOT_ID}->${n.id}`, source: COURSE_ROOT_ID, target: n.id, type: 'default', animated: false,
+          style: { strokeWidth: 1, stroke: '#6366f1', strokeOpacity: 0.35, strokeDasharray: '3 4' },
+        }));
+      }
+
       const structured = applyLevelLayout(flowNodes, flowEdges);
       setNodes(structured);
       setEdges(flowEdges);
@@ -348,46 +372,87 @@ const KnowledgeGraphInner: React.FC = () => {
     setLoadingOutcomes(true);
     outcomesService.getOutcomesGraph(catalogId).then((data) => {
       if (cancelled) return;
-      const conceptCounts: Record<string, number> = {};
+      // Skill-tree layout, top to bottom: Graduate attribute -> PLO -> CLO -> the concepts that CLO covers.
+      // A concept that serves several CLOs is drawn once under each of them.
+      const byClo: Record<string, { id: string; name: string }[]> = {};
       data.concept_clo_edges.forEach((e) => {
-        conceptCounts[e.clo_id] = (conceptCounts[e.clo_id] || 0) + 1;
+        (byClo[e.clo_id] = byClo[e.clo_id] || []).push({ id: e.concept_node_id, name: e.concept_name });
       });
-      const COL_GAP = 260, ROW_GAP = 130;
-      const colX = { clo: 0, plo: COL_GAP, ga: COL_GAP * 2 };
-      const mkNode = (id: string, idx: number, col: 'clo' | 'plo' | 'ga', label: string, sub?: string): Node => ({
-        id, position: { x: colX[col], y: idx * ROW_GAP },
-        sourcePosition: Position.Right, targetPosition: Position.Left,
-        data: {
-          label: (
-            <span className="text-[11px] font-bold leading-tight text-center px-1">
-              {label}{sub ? <span className="block text-[9px] font-normal opacity-80">{sub}</span> : null}
-            </span>
-          ),
-        },
-        className: `flex flex-col items-center justify-center w-40 h-16 rounded-xl border-2 shadow-md ${
-          col === 'clo' ? 'bg-primary-muted border-primary/40 text-primary' :
-          col === 'plo' ? 'bg-secondary-muted border-secondary/40 text-secondary' :
-          'bg-slate-200 border-slate-400 text-slate-800'
-        }`,
+      Object.values(byClo).forEach((l) => l.sort((x, y) => x.name.localeCompare(y.name)));
+      const CW = 150, CH = 34, CGAP = 10, CLO_W = 190, CLUSTER_GAP = 70;
+      const Y = { ga: 0, plo: 170, clo: 340, concept: 500 };
+      const look = (bg: string, border: string, color: string, radius = 12): React.CSSProperties => ({
+        background: bg, border: `2px solid ${border}`, color, borderRadius: radius, display: 'flex',
+        alignItems: 'center', justifyContent: 'center', boxShadow: '0 2px 6px rgba(15,23,42,0.12)', padding: 0,
       });
-
-      const nodesOut: Node[] = [
-        ...data.clos.map((c, i) => mkNode(`clo-${c.id}`, i, 'clo', c.code, `${conceptCounts[c.id] || 0} concept(s)`)),
-        ...data.plos.map((p, i) => mkNode(`plo-${p.id}`, i, 'plo', p.code, p.title)),
-        ...data.gas.map((g, i) => mkNode(`ga-${g.id}`, i, 'ga', g.code, g.title)),
-      ];
-      const edgeStyle = { strokeWidth: 1.5, stroke: '#94a3b8', strokeOpacity: 0.75 };
-      const marker = { type: MarkerType.ArrowClosed, color: '#94a3b8', width: 14, height: 14 };
-      const edgesOut: Edge[] = [
-        ...data.clo_plo_edges.map((e) => ({
-          id: `cp-${e.clo_id}-${e.plo_id}`, source: `clo-${e.clo_id}`, target: `plo-${e.plo_id}`,
-          markerEnd: marker, style: edgeStyle,
-        })),
-        ...data.plo_ga_edges.map((e) => ({
-          id: `pg-${e.plo_id}-${e.ga_id}`, source: `plo-${e.plo_id}`, target: `ga-${e.ga_id}`,
-          markerEnd: marker, style: edgeStyle,
-        })),
-      ];
+      const label = (t: string, sub?: string, st?: React.CSSProperties, small = false) => (
+        <div style={{ ...st, width: '100%', height: '100%' }}>
+          <span className={`${small ? 'text-[10px] font-semibold' : 'text-[11px] font-bold'} leading-tight text-center px-2`}>
+            {t}{sub ? <span className="block text-[9px] font-normal opacity-80">{sub}</span> : null}
+          </span>
+        </div>
+      );
+      const nodesOut: Node[] = [];
+      const edgesOut: Edge[] = [];
+      const cloX: Record<string, number> = {};
+      let cursor = 0;
+      data.clos.forEach((c) => {
+        const list = byClo[c.id] || [];
+        const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(list.length * 1.6))));
+        const width = Math.max(CLO_W, cols * (CW + CGAP) - CGAP);
+        const left = cursor;
+        const centre = left + width / 2;
+        cloX[c.id] = centre;
+        nodesOut.push({
+          id: `clo-${c.id}`, position: { x: centre - CLO_W / 2, y: Y.clo },
+          sourcePosition: Position.Bottom, targetPosition: Position.Top, draggable: false,
+          data: { label: label(c.code, `${list.length} concept(s)`, look('#fff1e6', '#ea7a2f', '#9a3f08')) },
+          style: { width: CLO_W, height: 62 },
+        });
+        list.forEach((k, i) => {
+          const r = Math.floor(i / cols), col = i % cols;
+          const cid = `oc-${c.id}-${k.id}`;
+          nodesOut.push({
+            id: cid, position: { x: left + (width - (cols * (CW + CGAP) - CGAP)) / 2 + col * (CW + CGAP), y: Y.concept + r * (CH + CGAP) },
+            sourcePosition: Position.Bottom, targetPosition: Position.Top, draggable: false,
+            data: { label: label(k.name, undefined, look('#ffffff', '#f3c9a8', '#1f2937', 8), true) },
+            style: { width: CW, height: CH },
+          });
+          // One link per concept would be a hairball: only the first row links up to the CLO, the rest sit in its cluster.
+          if (r === 0) {
+            edgesOut.push({ id: `cc-${cid}`, source: `clo-${c.id}`, target: cid, type: 'smoothstep',
+              style: { strokeWidth: 1, stroke: '#a5b4fc', strokeOpacity: 0.8 } });
+          }
+        });
+        cursor += width + CLUSTER_GAP;
+      });
+      const total = Math.max(cursor - CLUSTER_GAP, CLO_W);
+      const spread = (n: number, i: number) => ((i + 0.5) / Math.max(n, 1)) * total;
+      data.plos.forEach((p, i) => {
+        nodesOut.push({
+          id: `plo-${p.id}`, position: { x: spread(data.plos.length, i) - 95, y: Y.plo },
+          sourcePosition: Position.Bottom, targetPosition: Position.Top, draggable: false,
+          data: { label: label(p.code, p.title, look('#e0f2fe', '#38bdf8', '#075985')) }, style: { width: 190, height: 62 },
+        });
+      });
+      data.gas.forEach((g, i) => {
+        nodesOut.push({
+          id: `ga-${g.id}`, position: { x: spread(data.gas.length, i) - 105, y: Y.ga },
+          sourcePosition: Position.Bottom, targetPosition: Position.Top, draggable: false,
+          data: { label: label(g.code, g.title, look('#fef3c7', '#f59e0b', '#78350f')) }, style: { width: 210, height: 62 },
+        });
+      });
+      const edgeStyle = { strokeWidth: 2, stroke: '#64748b', strokeOpacity: 0.8 };
+      const marker = { type: MarkerType.ArrowClosed, color: '#64748b', width: 14, height: 14 };
+      // Drawn top-down (parent -> child) with the arrowhead at the parent, so it reads CLO -> PLO -> GA upwards.
+      data.clo_plo_edges.forEach((e) => edgesOut.push({
+        id: `cp-${e.clo_id}-${e.plo_id}`, source: `plo-${e.plo_id}`, target: `clo-${e.clo_id}`,
+        type: 'smoothstep', markerStart: marker, style: edgeStyle,
+      }));
+      data.plo_ga_edges.forEach((e) => edgesOut.push({
+        id: `pg-${e.plo_id}-${e.ga_id}`, source: `ga-${e.ga_id}`, target: `plo-${e.plo_id}`,
+        type: 'smoothstep', markerStart: marker, style: edgeStyle,
+      }));
       setOutcomeNodes(nodesOut);
       setOutcomeEdges(edgesOut);
     }).catch(() => {
@@ -395,6 +460,13 @@ const KnowledgeGraphInner: React.FC = () => {
     }).finally(() => { if (!cancelled) setLoadingOutcomes(false); });
     return () => { cancelled = true; };
   }, [graphView, catalogId]);
+
+  // Re-centre the canvas after switching between the Concepts and Outcomes views (each is its own canvas and would
+  // otherwise keep the other one's viewport, so the graph looked like it had vanished).
+  useEffect(() => {
+    const t = setTimeout(() => fitView({ padding: 0.18, duration: 250 }), 350);
+    return () => clearTimeout(t);
+  }, [graphView, loadingOutcomes, fitView]);
 
   // ── Auto-clear alerts ──
   useEffect(() => {
@@ -461,14 +533,14 @@ const KnowledgeGraphInner: React.FC = () => {
   // panned into view.
   // Plain-data version of the current nodes/edges (positions, names, difficulty) for export.
   const exportPayload = useMemo(() => {
-    const exportNodes: ExportNode[] = nodes.map(n => ({
+    const exportNodes: ExportNode[] = nodes.filter(n => n.id !== COURSE_ROOT_ID).map(n => ({
       id: n.id,
       x: n.position.x,
       y: n.position.y,
       name: (n.data as any)?.concept?.name ?? n.id,
       difficulty: (n.data as any)?.concept?.difficulty ?? 'Medium',
     }));
-    const exportEdges: ExportEdge[] = edges.map(e => ({ source: e.source, target: e.target }));
+    const exportEdges: ExportEdge[] = edges.filter(e => e.source !== COURSE_ROOT_ID).map(e => ({ source: e.source, target: e.target }));
     return { exportNodes, exportEdges };
   }, [nodes, edges]);
 

@@ -203,11 +203,21 @@ Respond ONLY with valid JSON in this exact format:
 
     valid_clo_ids = {c["id"] for c in clos}
     result: Dict[str, List[int]] = {}
-    batch_size = 40
+    # Small batches with a roomy token budget: a 40-concept batch ran out of tokens (finish_reason=length, empty
+    # reply) on a reasoning model, and one failed batch used to lose the whole run.
+    batch_size = 20
+    failures = 0
     for start in range(0, len(concepts), batch_size):
         batch = concepts[start:start + batch_size]
-        concept_lines = "\n".join(f"- node_id={c['node_id']}: {c['name']}: {c.get('description') or ''}" for c in batch)
-        data = _call_json(system_prompt, f"Concepts:\n{concept_lines}", max_tokens=3000)
+        concept_lines = "\n".join(f"- node_id={c['node_id']}: {c['name']}: {(c.get('description') or '')[:200]}" for c in batch)
+        try:
+            data = _call_json(system_prompt, f"Concepts:\n{concept_lines}", max_tokens=6000)
+        except RuntimeError as e:
+            failures += 1
+            logger.warning("CLO tagging: a batch of %d concepts failed and is skipped: %s", len(batch), e)
+            if failures == 1 and start == 0 and len(concepts) <= batch_size:
+                raise
+            continue
         for m in data.get("mappings", []):
             if not isinstance(m, dict):
                 continue
@@ -217,4 +227,6 @@ Respond ONLY with valid JSON in this exact format:
             clo_ids = list(dict.fromkeys(cid for cid in (m.get("clo_ids") or []) if cid in valid_clo_ids))
             if node_id:
                 result[node_id] = clo_ids
+    if failures and not result:
+        raise RuntimeError("Every CLO tagging batch failed.")
     return result
