@@ -9,7 +9,9 @@ from typing import Any, Dict, List
 
 from app.content_processing.pipeline_service import _fail_job, _get_job_or_raise, _update_status
 from app.curriculum import service
-from app.curriculum.hierarchy import build_hierarchy_diff, extract_chapter_concepts
+from app.curriculum.hierarchy import (
+    _default_check_prereqs, _default_refine, build_hierarchy_diff, extract_chapter_concepts,
+)
 from app.curriculum.llm import begin_run_guard, end_run_guard
 from app.database.connection import SessionLocal
 from app.database.models import CourseCatalog, GraphBuildJobChapter
@@ -59,7 +61,9 @@ def run_hierarchy_job(job_id: int) -> int:
             known_names += [c["name"] for c in found if c["name"] not in known_names]
 
         _update_status(db, job, "Diffing")
-        diff = build_hierarchy_diff(outline_dicts, candidates, existing_nodes, existing_contexts)
+        diff = build_hierarchy_diff(outline_dicts, candidates, existing_nodes, existing_contexts,
+                                    check_prereqs=lambda items: _default_check_prereqs(items, course_name),
+                                    refine=lambda names, batch: _default_refine(names, batch, course_name))
         revision = revision_service.create_revision(db, job, job.catalog_id, diff)
         _update_status(db, job, "AwaitingTeacherReview")
         logger.info("Hierarchy job %d finished: %s", job_id, guard.summary())

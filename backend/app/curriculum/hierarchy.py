@@ -472,6 +472,171 @@ def _resolve_relations(
 
 MAX_PREREQUISITES = 4
 
+PREREQ_REVIEW_PROMPT = """You are a strict curriculum reviewer for the course "{course}". Below are proposed prerequisite
+links. For each one decide: is "needs" a HARD prerequisite of "concept" - a learner genuinely cannot understand
+"concept" without first understanding "needs"?
+
+Answer false when the two are only related, usually appear together, share a chapter, one is merely a convenient
+lead-in, or the link is really about a different thing (for example: a menu can be built with if/else, so it does
+not need the switch statement; identifiers and keywords are neighbouring syntax topics, not dependencies; an
+infinite loop is a property of any loop, not of one loop kind). Answer true only for a real dependency
+(for example: nested loops need loops; recursion needs functions; variable initialization needs variables).
+
+Respond ONLY with JSON: {{"results": [{{"id": 0, "needs": true}}]}} with one entry for EVERY id."""
+
+REVIEW_BATCH = 40
+REVIEW_MAX_DEMOTE_SHARE = 0.6   # a batch where nearly everything "fails" means a bad answer, not bad links
+
+
+def _default_check_prereqs(items: List[Dict[str, str]], course: str = "") -> Dict[int, bool]:
+    """items: [{id, concept, concept_desc, needs, needs_desc}] -> {id: is_hard_prerequisite}."""
+    user = "\n\n".join(
+        f"id={i['id']}\nconcept: {i['concept']} ({i['concept_desc']})\nneeds: {i['needs']} ({i['needs_desc']})"
+        for i in items)
+    data = call_json(PREREQ_REVIEW_PROMPT.format(course=course or "this course"), user, max_tokens=3000)
+    out: Dict[int, bool] = {}
+    for r in (data.get("results") or []) if isinstance(data, dict) else []:
+        if isinstance(r, dict) and isinstance(r.get("id"), int) and isinstance(r.get("needs"), bool):
+            out[r["id"]] = r["needs"]
+    return out
+
+
+def review_prerequisites(new_items: Dict[str, ConceptDiffItem],
+                         check: Callable[[List[Dict[str, str]]], Dict[int, bool]]) -> List[tuple]:
+    """Asks the model, in batches, whether each proposed prerequisite is a HARD dependency, and removes the ones that
+    are not. Returns the removed (concept, prerequisite) pairs so the caller can keep them as plain 'related' links.
+
+    Never loses links by accident: a failed call, a missing answer, or a batch where nearly everything is rejected
+    (a sign of a bad answer) keeps the links as they were."""
+    edges = [(c, p) for c, item in new_items.items() for p in item.prerequisites]
+    demoted: List[tuple] = []
+    for start in range(0, len(edges), REVIEW_BATCH):
+        batch = edges[start:start + REVIEW_BATCH]
+        items = [{"id": i, "concept": c, "concept_desc": _text(new_items[c].description, 160),
+                  "needs": p, "needs_desc": _text(new_items[p].description, 160) if p in new_items else ""}
+                 for i, (c, p) in enumerate(batch)]
+        try:
+            verdicts = check(items)
+        except Exception as e:  # noqa: BLE001 - the review is an improvement, never a reason to lose the run
+            logger.warning("Prerequisite review skipped for a batch of %d links: %s", len(batch), e)
+            continue
+        rejected = [batch[i] for i, ok in (verdicts or {}).items() if ok is False and 0 <= i < len(batch)]
+        if len(rejected) > REVIEW_MAX_DEMOTE_SHARE * len(batch):
+            logger.warning("Prerequisite review rejected %d of %d links in one batch; keeping them", len(rejected), len(batch))
+            continue
+        demoted.extend(rejected)
+    for c, p in demoted:
+        if p in new_items[c].prerequisites:
+            new_items[c].prerequisites.remove(p)
+    return demoted
+
+
+REFINE_PROMPT = """You are a strict teacher of the course "{course}" checking a concept graph.
+You get the list of ALL concept names, then a batch of concepts with their current prerequisites. For every concept
+in the batch return:
+- "needs": names (from the list, at most 3) a learner MUST understand first. Only real dependencies, in learning
+  order. Add one when it is clearly required (a do-while loop needs the while loop; nested if statements need the
+  if/else statement; the if statement needs relational operators). Leave it empty for a starting concept.
+- "kind_of": the broader concept this is a kind or example of, or null (C++ is a kind of Programming Language; a
+  text file is a kind of data file).
+- "part_of": the larger whole this is a component of, or null (Input Devices are part of Computer Hardware).
+Kind-of and part-of are NOT prerequisites: never put the same concept in "needs" and in "kind_of"/"part_of".
+Never name the concept itself, never use a name that is not in the list, and never ask for something that itself
+depends on this concept.
+
+Respond ONLY with JSON: {{"results": [{{"concept": "name", "needs": [], "kind_of": null, "part_of": null}}]}}
+with one entry for EVERY concept in the batch."""
+
+REFINE_BATCH = 30
+
+
+def _default_refine(names: List[str], batch: List[Dict[str, Any]], course: str = "") -> List[Dict[str, Any]]:
+    """batch: [{name, desc, needs}] -> [{concept, needs, kind_of, part_of}] as the model answered them."""
+    user = "ALL CONCEPT NAMES:\n" + "; ".join(names) + "\n\nBATCH:\n" + "\n".join(
+        f"- {b['name']} ({b['desc']}) | current prerequisites: {b['needs'] or 'none'}" for b in batch)
+    data = call_json(REFINE_PROMPT.format(course=course or "this course"), user, max_tokens=4000)
+    rows = data.get("results") if isinstance(data, dict) else None
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+def refine_graph(new_items: Dict[str, ConceptDiffItem], chapter_of: Dict[str, int],
+                 refine: Callable[[List[str], List[Dict[str, Any]]], List[Dict[str, Any]]]):
+    """A second, stricter teacher pass over the whole graph. It can ADD a missing prerequisite, REMOVE a wrong one and
+    reclassify a link as "kind of" / "part of". Returns (relations to add, changes) where relations are
+    ConceptRelationItem objects (PART_OF / EXAMPLE_OF) and changes is {"added": n, "removed": n}.
+
+    Safe by construction: a failed call or a suspicious batch (too few answers, or most links stripped) changes
+    nothing, names that are not concepts are ignored, and the result is passed through clean_prerequisites again so
+    order, loops, redundancy and the cap still hold. Prerequisites that point at concepts already in the catalog
+    graph are never touched."""
+    by_lower = {n.lower(): n for n in new_items}
+    names = list(new_items)
+    relations: List[ConceptRelationItem] = []
+    before = {n: list(i.prerequisites) for n, i in new_items.items()}
+    for start in range(0, len(names), REFINE_BATCH):
+        batch_names = names[start:start + REFINE_BATCH]
+        batch = [{"name": n, "desc": _text(new_items[n].description, 120),
+                  "needs": [p for p in new_items[n].prerequisites if p in new_items]} for n in batch_names]
+        try:
+            rows = refine(names, batch)
+        except Exception as e:  # noqa: BLE001 - an improvement pass, never a reason to lose the run
+            logger.warning("Graph refinement skipped for a batch of %d concepts: %s", len(batch), e)
+            continue
+        answers: Dict[str, Dict[str, Any]] = {}
+        for r in rows or []:
+            c = by_lower.get(str(r.get("concept", "")).strip().lower())
+            if c in batch_names:
+                answers[c] = r
+        if len(answers) < 0.7 * len(batch):
+            logger.warning("Graph refinement got answers for %d of %d concepts; keeping the batch", len(answers), len(batch))
+            continue
+        old_links = sum(len(b["needs"]) for b in batch)
+        new_links = 0
+        proposed: Dict[str, List[str]] = {}
+        for c, r in answers.items():
+            needs = []
+            for raw in (r.get("needs") or [])[:3]:
+                p = by_lower.get(str(raw).strip().lower())
+                if p and p != c and p not in needs:
+                    needs.append(p)
+            proposed[c] = needs
+            new_links += len(needs)
+        if old_links >= 10 and new_links < 0.4 * old_links:
+            logger.warning("Graph refinement would strip %d of %d links in one batch; keeping them", old_links - new_links, old_links)
+            continue
+        for c, r in answers.items():
+            external = [p for p in new_items[c].prerequisites if p not in new_items]
+            kinds = []
+            for key, rel_type in (("kind_of", "EXAMPLE_OF"), ("part_of", "PART_OF")):
+                parent = by_lower.get(str(r.get(key) or "").strip().lower())
+                if parent and parent != c:
+                    kinds.append(parent)
+                    relations.append(ConceptRelationItem(source=c, target=parent, type=rel_type))
+            new_items[c].prerequisites = [p for p in proposed[c] if p not in kinds] + external
+    clean_prerequisites(new_items, chapter_of)
+    added = sum(len(set(i.prerequisites) - set(before[n])) for n, i in new_items.items())
+    removed = sum(len(set(before[n]) - set(i.prerequisites)) for n, i in new_items.items())
+    return relations, {"added": added, "removed": removed}
+
+
+def reconcile_relations(relations: List[ConceptRelationItem], typed: List[ConceptRelationItem],
+                        new_items: Dict[str, ConceptDiffItem]) -> List[ConceptRelationItem]:
+    """Adds the kind-of / part-of links the refinement found. A concept pair carries one link only: a typed link
+    replaces any older relation on the same pair, and a pair that is now a prerequisite keeps just that."""
+    prereq_pairs = {frozenset((c, p)) for c, i in new_items.items() for p in i.prerequisites}
+    typed = [t for t in typed if frozenset((t.source, t.target)) not in prereq_pairs]
+    typed_pairs = {frozenset((t.source, t.target)) for t in typed}
+    kept = [r for r in relations
+            if frozenset((r.source, r.target)) not in typed_pairs and frozenset((r.source, r.target)) not in prereq_pairs]
+    seen = set()
+    out = list(kept)
+    for t in typed:
+        key = (t.source, t.target, t.type)
+        if key not in seen:
+            seen.add(key)
+            out.append(t)
+    return out
+
 
 def clean_prerequisites(new_items: Dict[str, ConceptDiffItem], chapter_of: Dict[str, int]) -> int:
     """Makes the prerequisite links a clean, readable partial order. Deterministic, no AI calls.
@@ -545,6 +710,8 @@ def build_hierarchy_diff(
     judge: Optional[linking.JudgeFn] = _default_judge,
     delta: Callable[[List[Dict[str, str]]], Dict[int, str]] = _default_delta,
     high_threshold: Optional[float] = None,
+    check_prereqs: Optional[Callable[[List[Dict[str, str]]], Dict[int, bool]]] = None,
+    refine: Optional[Callable[[List[str], List[Dict[str, Any]]], List[Dict[str, Any]]]] = None,
 ) -> GraphDiff:
     """Turns per-chapter candidates into a reviewable diff.
 
@@ -664,8 +831,22 @@ def build_hierarchy_diff(
     for lk in links:
         first_chapter[lk.concept_name] = min(lk.chapter_number, first_chapter.get(lk.concept_name, lk.chapter_number))
     relationship_count = clean_prerequisites(new_items, first_chapter)
+    demoted = review_prerequisites(new_items, check_prereqs) if check_prereqs else []
+    relationship_count -= len(demoted)
 
     relations = _resolve_relations(chapter_candidates, name_mapping, known_names, new_items)
+    # A link that is not a hard prerequisite is still a real connection: keep it as "related", not lost.
+    have = {frozenset((r.source, r.target)) for r in relations}
+    for c, p in demoted:
+        if frozenset((c, p)) not in have:
+            have.add(frozenset((c, p)))
+            a, b = sorted([c, p], key=str.lower)
+            relations.append(ConceptRelationItem(source=a, target=b, type="RELATED_TO"))
+
+    if refine:
+        typed, _changes = refine_graph(new_items, first_chapter, refine)
+        relationship_count = sum(len(i.prerequisites) for i in new_items.values())
+        relations = reconcile_relations(relations, typed, new_items)
 
     return GraphDiff(
         concepts=list(new_items.values()),
