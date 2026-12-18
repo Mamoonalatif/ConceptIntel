@@ -3,6 +3,7 @@
 Neo4j (coordinator_decide) and the merge itself (merge_diff_into_graph). The merge is the only
 place unreviewed pipeline output ever reaches the graph database."""
 import logging
+import threading
 from datetime import datetime
 
 from fastapi import HTTPException, status
@@ -36,13 +37,15 @@ def create_revision(db: Session, job: GraphBuildJob, catalog_id: int, diff: Grap
 
 
 def teacher_review(db: Session, revision_id: int, teacher_id: int, action: str,
-                    edited_diff: GraphDiff = None, notes: str = None) -> GraphRevision:
+                    edited_diff: GraphDiff = None, notes: str = None,
+                    revision: GraphRevision = None, job: GraphBuildJob = None) -> GraphRevision:
     """
     The teacher who uploaded the material (or any teacher of the course) reviews the
     proposed diff - confirming it (optionally after editing it) sends it on to the
     course coordinator for final approval; rejecting it ends the revision here.
     """
-    revision = db.query(GraphRevision).filter(GraphRevision.id == revision_id).first()
+    # The route may already have loaded these (each query is a ~0.3s round trip to the remote database).
+    revision = revision or db.query(GraphRevision).filter(GraphRevision.id == revision_id).first()
     if not revision:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Revision not found")
     if revision.status != "PendingTeacherReview":
@@ -51,7 +54,7 @@ def teacher_review(db: Session, revision_id: int, teacher_id: int, action: str,
             detail=f"Revision is not awaiting teacher review (current status: {revision.status})."
         )
 
-    job = db.query(GraphBuildJob).filter(GraphBuildJob.id == revision.job_id).first()
+    job = job or db.query(GraphBuildJob).filter(GraphBuildJob.id == revision.job_id).first()
 
     if action == "reject":
         revision.status = "Rejected"
@@ -94,16 +97,10 @@ def coordinator_decide(db: Session, revision_id: int, approve: bool, coordinator
         merge_diff_into_graph(revision.catalog_id, diff)
         revision.status = "Approved"
 
-        # Best-effort: tag the concepts just merged with whichever CLOs already
-        # exist for this catalog (e.g. from the outline's own "Course Learning
-        # Outcomes" section, auto-extracted when it was uploaded - see
-        # app/outcomes/services.py / app/upload/routes.py). A catalog with no CLOs
-        # yet, or a transient AI failure, must not block the graph merge itself.
-        try:
-            from app.outcomes.services import auto_tag_untagged_concepts
-            auto_tag_untagged_concepts(db, revision.catalog_id)
-        except Exception as e:
-            logger.warning("CLO auto-tagging skipped for catalog %s after merge: %s", revision.catalog_id, e)
+        # Tagging concepts with CLOs makes an AI call and used to take minutes, so it runs after the coordinator
+        # has their answer (see _tag_concepts_in_background). A catalog with no CLOs, or an AI failure, must not
+        # block or undo the graph merge.
+        _tag_concepts_in_background(revision.catalog_id)
 
         job = db.query(GraphBuildJob).filter(GraphBuildJob.id == revision.job_id).first()
         if job:
@@ -157,6 +154,21 @@ def coordinator_decide(db: Session, revision_id: int, approve: bool, coordinator
         print(f"Warning: failed to notify teacher of revision {revision.id} decision: {e}")
 
     return revision
+
+
+def _tag_concepts_in_background(catalog_id: int) -> None:
+    """Auto-tags newly merged concepts with the catalog's CLOs on its own thread and database session."""
+    def work():
+        from app.database.connection import SessionLocal
+        db = SessionLocal()
+        try:
+            from app.outcomes.services import auto_tag_untagged_concepts
+            auto_tag_untagged_concepts(db, catalog_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("CLO auto-tagging skipped for catalog %s after merge: %s", catalog_id, e)
+        finally:
+            db.close()
+    threading.Thread(target=work, daemon=True).start()
 
 
 def merge_diff_into_graph(catalog_id: int, diff: GraphDiff) -> None:

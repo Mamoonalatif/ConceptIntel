@@ -189,3 +189,15 @@ def test_depth_changes_mastery_status_progress_and_prompt():
     assert {n["id"]: n["status"] for n in out["nodes"]} == {"a": "solid", "b": "developing", "c": "solid"}
     assert depth.instruction("Core") == "" and depth.instruction(None) == "" and "INTRO" in depth.instruction("Intro")
     assert depth.weight("Detailed") == 1.5 and depth.weight("nonsense") == 1.0
+
+
+def test_clo_links_are_synced_in_two_statements_not_two_per_concept(monkeypatch):
+    from app.outcomes import services
+    calls = []
+    monkeypatch.setattr(services.neo4j_service, "query", lambda q, p=None, **k: calls.append((q, p)))
+    services.sync_concept_clo_links_bulk(22, {"a": [1, 2], "b": [], "c": [3]})
+    assert len(calls) == 2
+    assert calls[0][1]["ids"] == ["a", "b", "c"] and len(calls[1][1]["rows"]) == 3
+    calls.clear()
+    services.sync_concept_clo_links_bulk(22, {})
+    assert calls == []

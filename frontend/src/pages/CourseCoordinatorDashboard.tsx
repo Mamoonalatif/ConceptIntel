@@ -132,6 +132,7 @@ const CourseCoordinatorDashboard: React.FC = () => {
   const [pendingRevisions, setPendingRevisions] = useState<GraphRevision[]>([]);
   const [loadingRevisions, setLoadingRevisions] = useState(true);
   const [reviewRevision, setReviewRevision] = useState<GraphRevision | null>(null);
+  const [visibleConcepts, setVisibleConcepts] = useState(40);
   const [decidingRevision, setDecidingRevision] = useState(false);
   const [reviewNotes, setReviewNotes] = useState('');
 
@@ -306,7 +307,7 @@ const CourseCoordinatorDashboard: React.FC = () => {
                     </p>
                   </div>
                   <button
-                    onClick={() => { setReviewRevision(rev); setReviewNotes(''); }}
+                    onClick={() => { setReviewRevision(rev); setReviewNotes(''); setVisibleConcepts(40); }}
                     className="btn-primary text-xs px-3.5 py-1.5"
                   >
                     <Sparkles className="w-3.5 h-3.5" /> Review
@@ -484,7 +485,7 @@ const CourseCoordinatorDashboard: React.FC = () => {
 
               <DiffGraphPreview concepts={reviewRevision.diff.concepts} rootLabel={reviewRevision.course_name || 'Course'} className="h-72 mb-2" />
 
-              {reviewRevision.diff.concepts.map((concept, i) => (
+              {reviewRevision.diff.concepts.slice(0, visibleConcepts).map((concept, i) => (
                 <div key={i} className="bg-background border border-border rounded-xl p-4">
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-semibold text-text-primary text-sm">{concept.name}</p>
@@ -505,6 +506,13 @@ const CourseCoordinatorDashboard: React.FC = () => {
                   <PrerequisiteNotes concept={concept.name} prerequisites={concept.prerequisites} notes={reviewRevision.diff.prerequisite_notes} />
                 </div>
               ))}
+
+              {reviewRevision.diff.concepts.length > visibleConcepts && (
+                <button type="button" onClick={() => setVisibleConcepts((n) => n + 60)}
+                  className="w-full text-[12px] font-semibold py-2 rounded-lg border border-border hover:bg-background text-text-secondary">
+                  Show more concepts ({visibleConcepts} of {reviewRevision.diff.concepts.length} shown)
+                </button>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-text-secondary mb-1.5">Notes (optional)</label>

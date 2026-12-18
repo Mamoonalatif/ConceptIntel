@@ -174,13 +174,16 @@ def review_revision(
     confirming (optionally after editing it) sends it to the course coordinator for
     final approval; rejecting ends it here without ever touching Neo4j.
     """
-    revision = db.query(GraphRevision).filter(GraphRevision.id == revision_id).first()
-    if revision:
-        job = db.query(GraphBuildJob).filter(GraphBuildJob.id == revision.job_id).first()
-        if job:
-            course = db.query(Course).filter(Course.id == job.course_id).first()
-            if course:
-                assert_course_access(db, course, current_teacher)
+    # One query for the revision, its job and its course (was three round trips to the remote database).
+    row = (
+        db.query(GraphRevision, GraphBuildJob, Course)
+        .outerjoin(GraphBuildJob, GraphBuildJob.id == GraphRevision.job_id)
+        .outerjoin(Course, Course.id == GraphBuildJob.course_id)
+        .filter(GraphRevision.id == revision_id).first()
+    )
+    revision_row, job_row, course = row if row else (None, None, None)
+    if course:
+        assert_course_access(db, course, current_teacher)
 
     revision = revision_service.teacher_review(
         db, revision_id,
@@ -188,5 +191,6 @@ def review_revision(
         action=body.action,
         edited_diff=body.edited_diff,
         notes=body.notes,
+        revision=revision_row, job=job_row,
     )
     return revision_service.serialize_revision(revision)

@@ -132,6 +132,26 @@ def sync_clo_plo_links(clo_id: int, plo_ids: List[int]) -> None:
     )
 
 
+def sync_concept_clo_links_bulk(catalog_id: int, mapping: Dict[str, List[int]]) -> None:
+    """Same result as calling sync_concept_clo_links for every concept, in TWO statements instead of two per
+    concept (the graph database is remote: ~0.3s a round trip, so 180 concepts took about two minutes)."""
+    if not mapping:
+        return
+    neo4j_service.query(
+        "UNWIND $ids AS node_id MATCH (:Concept {catalog_id: $catalog_id, id: node_id})-[r:ADDRESSES]->(:CLO) DELETE r",
+        {"catalog_id": catalog_id, "ids": list(mapping)}, raise_on_error=True)
+    rows = [{"node_id": n, "clo_id": _clo_node_id(c)} for n, ids in mapping.items() for c in ids]
+    if rows:
+        neo4j_service.query(
+            """
+            UNWIND $rows AS row
+            MATCH (concept:Concept {catalog_id: $catalog_id, id: row.node_id})
+            MATCH (c:CLO {id: row.clo_id})
+            MERGE (concept)-[:ADDRESSES]->(c)
+            """,
+            {"catalog_id": catalog_id, "rows": rows}, raise_on_error=True)
+
+
 def sync_concept_clo_links(catalog_id: int, concept_node_id: str, clo_ids: List[int]) -> None:
     """Full replace of one concept's ADDRESSES edges to CLO nodes. The Concept node
     itself must already exist (created by the concept-extraction/graph-review
@@ -410,6 +430,7 @@ def auto_tag_untagged_concepts(db: Session, catalog_id: int) -> int:
         clo_payload = [{"id": c.id, "code": c.code, "title": c.title} for c in all_clos]
         mapping = ai_service.suggest_concept_clo_links(untagged, clo_payload)
         node_by_id = {n["node_id"]: n for n in untagged}
+        to_sync: Dict[str, List[int]] = {}
         for node_id, clo_ids in mapping.items():
             if not clo_ids or node_id not in node_by_id:
                 continue
@@ -418,12 +439,13 @@ def auto_tag_untagged_concepts(db: Session, catalog_id: int) -> int:
                     catalog_id=catalog_id, concept_node_id=node_id,
                     concept_name=node_by_id[node_id]["name"], clo_id=clo_id,
                 ))
-            try:
-                sync_concept_clo_links(catalog_id, node_id, clo_ids)
-            except Exception as e:
-                logger.warning("Failed to sync concept->CLO links for '%s' into Neo4j: %s", node_id, e)
+            to_sync[node_id] = clo_ids
             concepts_tagged += 1
         db.commit()
+        try:
+            sync_concept_clo_links_bulk(catalog_id, to_sync)
+        except Exception as e:
+            logger.warning("Failed to sync concept->CLO links into Neo4j for catalog %s: %s", catalog_id, e)
     except RuntimeError as e:
         logger.warning("Concept->CLO auto-tagging skipped for catalog %s: %s", catalog_id, e)
     except Exception as e:

@@ -161,6 +161,8 @@ const CourseDetail: React.FC = () => {
   const [conceptSearch, setConceptSearch] = useState('');
   const [onlyNoPassage, setOnlyNoPassage] = useState(false);
   const [onlyDoubtful, setOnlyDoubtful] = useState(false);
+  // Rendering ~200 concept cards at once made the review window slow to open; show them in pages.
+  const [visibleConcepts, setVisibleConcepts] = useState(40);
   const [depthEdits, setDepthEdits] = useState<Record<string, 'Intro' | 'Core' | 'Detailed'>>({});
   // Teacher's decision per "extra" topic (in the book but not the outline), keyed "chapter|topic":
   // keep it (optionally renamed) or merge its concepts into one of the chapter's outline topics.
@@ -369,6 +371,7 @@ const CourseDetail: React.FC = () => {
     setReviewNotes('');
     setRemovedConcepts(new Set());
     setExtraTopicEdits({});
+    setVisibleConcepts(40);
     try {
       const revision = await contentProcessingService.getJobRevision(jobId);
       setReviewRevision(revision);
@@ -1353,7 +1356,7 @@ const CourseDetail: React.FC = () => {
                 const doubt = (reviewRevision.diff.prerequisite_notes || []).some((n) => n.concept === c.name && n.review);
                 return c.name.toLowerCase().includes(conceptSearch.trim().toLowerCase()) && (!onlyNoPassage || !has)
                   && (!onlyDoubtful || doubt);
-              }).map((concept, i) => (
+              }).slice(0, visibleConcepts).map((concept, i) => (
                 <div key={i} className={`bg-background border border-border rounded-xl p-4 ${removedConcepts.has(concept.name) ? 'opacity-50' : ''}`}>
                   <div className="flex items-center justify-between gap-2">
                     <p className={`font-semibold text-text-primary text-sm ${removedConcepts.has(concept.name) ? 'line-through' : ''}`}>{concept.name}</p>
@@ -1390,6 +1393,13 @@ const CourseDetail: React.FC = () => {
                   <PrerequisiteNotes concept={concept.name} prerequisites={concept.prerequisites} notes={reviewRevision.diff.prerequisite_notes} />
                 </div>
               ))}
+
+              {reviewRevision.diff.concepts.length > visibleConcepts && (
+                <button type="button" onClick={() => setVisibleConcepts((n) => n + 60)}
+                  className="w-full text-[12px] font-semibold py-2 rounded-lg border border-border hover:bg-background text-text-secondary">
+                  Show more concepts (showing up to {visibleConcepts} of {reviewRevision.diff.concepts.length}; filters and search apply to all)
+                </button>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-text-secondary mb-1.5">Notes (optional)</label>
