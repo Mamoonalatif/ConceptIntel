@@ -59,6 +59,7 @@ const RELATION_STYLES: Record<ConceptRelationType, { label: string; color: strin
   EXAMPLE_OF: { label: 'example of', color: '#d97706' },
   CONTRASTS_WITH: { label: 'contrasts with', color: '#e11d48' },
   RELATED_TO: { label: 'related', color: '#7c3aed' },
+  APPLIED_IN: { label: 'applied in', color: '#2563eb' },
 };
 
 const getDifficultyStyles = (difficulty: string) => {
