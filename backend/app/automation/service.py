@@ -31,7 +31,7 @@ from app.schedule import service as schedule_service
 
 logger = logging.getLogger("conceptintel.automation")
 
-ALLOWED_TYPES = ("study_guide", "quiz", "lecture_notes")
+ALLOWED_TYPES = ("study_guide", "quiz", "lecture_notes", "slides", "flashcard")
 DEFAULT_TYPES = ["study_guide", "lecture_notes"]
 MAX_DAYS_AHEAD = 14
 
@@ -252,6 +252,12 @@ def _create_item(db, course, kind, topic, week_label, concept, excerpts, hit_cou
     if kind == "study_guide":
         payload = generation_service.generate_study_guide(topic, concept["description"], **shared)
         title, ctype = f"Study Guide: {topic}", "study_guide"
+    elif kind == "slides":
+        payload = generation_service.generate_slides(topic, concept["description"], 8, **shared)
+        title, ctype = f"Slides: {topic}", "slides"
+    elif kind == "flashcard":
+        payload = generation_service.generate_flashcards(topic, concept["description"], 8, **shared)
+        title, ctype = f"Flashcards: {topic}", "flashcard"
     else:
         payload = generation_service.generate_mcq(topic, concept["description"], 5, **shared)
         title, ctype = f"Quiz: {topic}", "quiz"

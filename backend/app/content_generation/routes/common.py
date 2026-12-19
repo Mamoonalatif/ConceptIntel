@@ -28,16 +28,36 @@ def _get_owned_content(db: Session, course_id: int, content_id: int, teacher_id:
     return item
 
 
-def _to_out(item: GeneratedContent, db: Session) -> GeneratedContentOut:
-    """Converts a GeneratedContent row to its API model (parses payload JSON, adds CLO code and linked assignment id)."""
+def _to_out_many(items: list, db: Session) -> list:
+    """Converts a list of rows with two queries in total (CLO codes, linked assignments) instead of two per item -
+    against the remote database every query costs a network round trip."""
+    clo_ids = {i.clo_id for i in items if i.clo_id}
+    clo_codes = {c.id: c.code for c in db.query(CLO.id, CLO.code).filter(CLO.id.in_(clo_ids)).all()} if clo_ids else {}
+    assignment_ids = {i.id for i in items if i.content_type == "assignment"}
+    linked = {}
+    if assignment_ids:
+        for a in db.query(Assignment.id, Assignment.source_content_id).filter(Assignment.source_content_id.in_(assignment_ids)).all():
+            linked.setdefault(a.source_content_id, a.id)
+    return [_to_out(i, db, clo_codes, linked) for i in items]
+
+
+def _to_out(item: GeneratedContent, db: Session, clo_codes: dict | None = None, linked: dict | None = None) -> GeneratedContentOut:
+    """Converts a GeneratedContent row to its API model (parses payload JSON, adds CLO code and linked assignment id).
+    clo_codes / linked are optional pre-loaded lookups (see _to_out_many)."""
     clo_code = None
     if item.clo_id:
-        clo = db.query(CLO).filter(CLO.id == item.clo_id).first()
-        clo_code = clo.code if clo else None
+        if clo_codes is not None:
+            clo_code = clo_codes.get(item.clo_id)
+        else:
+            clo = db.query(CLO).filter(CLO.id == item.clo_id).first()
+            clo_code = clo.code if clo else None
     assignment_id = None
     if item.content_type == "assignment":
-        assignment = db.query(Assignment).filter(Assignment.source_content_id == item.id).first()
-        assignment_id = assignment.id if assignment else None
+        if linked is not None:
+            assignment_id = linked.get(item.id)
+        else:
+            assignment = db.query(Assignment).filter(Assignment.source_content_id == item.id).first()
+            assignment_id = assignment.id if assignment else None
     return GeneratedContentOut(
         id=item.id, course_id=item.course_id, concept_node_id=item.concept_node_id,
         concept_name=item.concept_name, content_type=item.content_type, title=item.title,

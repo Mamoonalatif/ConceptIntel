@@ -17,7 +17,7 @@ interface Settings {
   last_run_at?: string | null; last_run_summary?: { created?: unknown[]; errors?: string[]; quota_exhausted?: boolean } | null;
 }
 
-const TYPE_LABELS: Record<string, string> = { study_guide: 'Study guide', quiz: 'Quiz', lecture_notes: 'Lecture notes' };
+const TYPE_LABELS: Record<string, string> = { study_guide: 'Study guide', quiz: 'Quiz', lecture_notes: 'Lecture notes', slides: 'Slides', flashcard: 'Flashcards' };
 const STATUS_TINT: Record<string, string> = {
   Approved: 'text-emerald-600 bg-emerald-50 border-emerald-200',
   PendingReview: 'text-amber-600 bg-amber-50 border-amber-200',
@@ -75,12 +75,15 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
 
   useEffect(() => { load(); }, [load]);
 
+  // Shows the change at once, tells the server in the background, and puts it back (with an error) only if the server refuses.
   const saveSettings = async (patch: Partial<Settings>) => {
     setError('');
+    const before = settings;
+    setSettings((cur) => (cur ? { ...cur, ...patch } : cur));
     try {
-      const r = await api.put<Settings>(`${base}/settings`, patch);
-      setSettings(r.data);
+      await api.put<Settings>(`${base}/settings`, patch);
     } catch (e) {
+      setSettings(before);
       setError(apiErrorMessage(e, 'Could not save settings.'));
     }
   };

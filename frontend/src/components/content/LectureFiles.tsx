@@ -32,11 +32,14 @@ export const LectureFiles: React.FC<{ courseId: number; canManage: boolean }> = 
   };
   useEffect(() => { load(); }, [courseId]);
 
+  // Flips the badge at once, tells the server in the background, and flips it back only if the server refuses.
   const toggle = async (f: FileRow) => {
+    const set = (v: boolean) => setFiles((prev) => prev.map((x) => (x.id === f.id ? { ...x, visible_to_students: v } : x)));
+    set(!f.visible_to_students);
     try {
       await uploadService.setFileVisibility(f.id, !f.visible_to_students);
-      load();
     } catch (err) {
+      set(!!f.visible_to_students);
       setError(apiErrorMessage(err, 'Could not change visibility.'));
     }
   };

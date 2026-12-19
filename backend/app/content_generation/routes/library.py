@@ -25,7 +25,7 @@ from app.content_generation.schemas import (
     GeneratedContentOut, ReviewContentRequest, EditContentRequest, RefineContentRequest, ContentAttemptSummary,
 )
 from app.content_generation import service as generation_service
-from app.content_generation.routes.common import _get_owned_content, _to_out
+from app.content_generation.routes.common import _get_owned_content, _to_out, _to_out_many
 from app.auth.routes import get_current_user, get_current_teacher
 from app.courses.access import assert_course_access
 from app.knowledge_graph.services import neo4j_service
@@ -109,7 +109,7 @@ def list_content(
     if current_user.role.lower() == "student":
         query = query.filter(GeneratedContent.status == "Approved")
     items = query.order_by(GeneratedContent.created_at.desc()).all()
-    return [_to_out(i, db) for i in items]
+    return _to_out_many(items, db)
 
 
 # UI→API: ContentViewerPage.tsx · badgeClassFor() → contentGenerationService.get
