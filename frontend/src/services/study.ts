@@ -13,6 +13,8 @@ export interface StudyOverviewItem {
   mastered: number;
   due: number;
   supports_match: boolean;
+  /** A student's own private set. */
+  is_mine?: boolean;
 }
 
 // One card/question in the Learn queue.

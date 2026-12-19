@@ -18,6 +18,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from app.courses.access import get_course_or_404 as _get_course_or_404
@@ -109,7 +110,13 @@ def list_content(
     if content_type:
         query = query.filter(GeneratedContent.content_type == content_type)
     if current_user.role.lower() == "student":
-        query = query.filter(GeneratedContent.status == "Approved")
+        # Approved material, plus the student's own private practice sets.
+        query = query.filter(or_(
+            GeneratedContent.status == "Approved",
+            and_(GeneratedContent.status == "Private", GeneratedContent.created_by_teacher_id == current_user.id),
+        ))
+    else:
+        query = query.filter(GeneratedContent.status != "Private")
     items = query.order_by(GeneratedContent.created_at.desc()).all()
     return _to_out_many(items, db)
 
@@ -130,7 +137,9 @@ def get_content(
     ).first()
     if not item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Content item not found")
-    if current_user.role.lower() == "student" and item.status != "Approved":
+    if item.status == "Private" and item.created_by_teacher_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Content item not found")
+    if current_user.role.lower() == "student" and item.status not in ("Approved", "Private"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This content hasn't been approved yet.")
     return _to_out(item, db)
 

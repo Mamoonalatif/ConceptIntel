@@ -28,7 +28,7 @@ from app.core.depth import instruction as _depth_instruction
 from app.content_generation import service as generation_service
 from app.content_processing.pipeline_service import get_course_outline_text
 from app.database.connection import SessionLocal
-from app.database.models import ContentGenerationJob, Course, GeneratedContent, CLO
+from app.database.models import ContentGenerationJob, Course, GeneratedContent, CLO, User
 from app.knowledge_graph.services import neo4j_service
 from app.notifications.service import create_notification
 from app.notifications.types import NotificationType
@@ -201,6 +201,8 @@ def run_generation_job(job_id: int) -> None:
 
         # ── generation ──
         content_type = job.content_type
+        owner = db.query(User).filter(User.id == job.teacher_id).first()
+        is_student = bool(owner and (owner.role or "").lower() == "student")  # a student's own practice set: private to them
         count = int(req.get("card_count") or req.get("question_count") or 5)
         subject = f"{parent_name} + {concept_name}" if combine and parent_name else concept_name
         if len(subject) > 90:
@@ -276,7 +278,7 @@ def run_generation_job(job_id: int) -> None:
                 _set_stage(db, job, "Writing the study guide")
                 result = generation_service.generate_study_guide(concept_name, description, clo=target_clo, **shared)
                 title = f"Study Guide: {subject}"
-            if content_type in ("assignment", "quiz"):
+            if content_type in ("assignment", "quiz") and not is_student:
                 _set_stage(db, job, "Applying the rubric")
                 result = rubric_service.apply(
                     db, job.teacher_id, content_type, req.get("rubric_template_id"), result, concept_name,
@@ -299,6 +301,7 @@ def run_generation_job(job_id: int) -> None:
             language=shared["language"],
             clo_id=req.get("clo_id"),
             created_by_teacher_id=job.teacher_id,
+            status="Private" if is_student else "PendingReview",
         )
         db.add(item)
         db.flush()
@@ -312,9 +315,10 @@ def run_generation_job(job_id: int) -> None:
         try:
             create_notification(
                 db, job.teacher_id, NotificationType.CONTENT_GENERATION_READY,
-                title="Your content is ready",
-                message=f'"{title}" has been generated and is waiting for your review.',
-                link=f"/content/{job.course_id}/{item.id}",
+                title="Your practice set is ready" if is_student else "Your content is ready",
+                message=(f'"{title}" is ready. Only you can see it.' if is_student
+                         else f'"{title}" has been generated and is waiting for your review.'),
+                link=(f"/content-studio?course={job.course_id}&tab=study" if is_student else f"/content/{job.course_id}/{item.id}"),
             )
             db.commit()
         except Exception as e:  # noqa: BLE001

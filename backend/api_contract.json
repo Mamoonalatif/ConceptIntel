@@ -8621,6 +8621,11 @@
       "title": "Due",
       "type": "integer"
      },
+     "is_mine": {
+      "default": false,
+      "title": "Is Mine",
+      "type": "boolean"
+     },
      "mastered": {
       "title": "Mastered",
       "type": "integer"
@@ -10139,6 +10144,17 @@
        }
       ],
       "title": "Questions"
+     },
+     "weight": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Weight"
      }
     },
     "title": "VivaIn",
@@ -16517,6 +16533,113 @@
      }
     ],
     "summary": "Get Generation Job",
+    "tags": [
+     "Content Generation"
+    ]
+   }
+  },
+  "/api/courses/{course_id}/content/my-practice": {
+   "post": {
+    "description": "A student's own flashcards / practice questions / test on any concept of the course. One AI call, only when they click.\nThe set is saved as \"Private\": only its owner can see or drill it, and a teacher's review queue never holds it.",
+    "operationId": "generate_my_practice_api_courses__course_id__content_my_practice_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/GenerateContentRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GenerationJobOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Generate My Practice",
+    "tags": [
+     "Content Generation"
+    ]
+   }
+  },
+  "/api/courses/{course_id}/content/my-practice/{content_id}": {
+   "delete": {
+    "operationId": "delete_my_practice_api_courses__course_id__content_my_practice__content_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "content_id",
+      "required": true,
+      "schema": {
+       "title": "Content Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Delete My Practice",
     "tags": [
      "Content Generation"
     ]

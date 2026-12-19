@@ -39,7 +39,7 @@ def submit_quiz_attempt(
     item = db.query(GeneratedContent).filter(
         GeneratedContent.id == content_id, GeneratedContent.course_id == course_id
     ).first()
-    if not item or item.status != "Approved":
+    if not item or not (item.status == "Approved" or (item.status == "Private" and item.created_by_teacher_id == current_student.id)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quiz not found or not yet approved.")
     if item.content_type not in ("mcq", "quiz"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This content item isn't a quiz.")

@@ -11,7 +11,7 @@ from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.database.connection import get_db
 from app.database.models import ContentGenerationJob, User
 from app.content_generation.schemas import GenerationJobOut
-from app.auth.routes import get_current_teacher
+from app.auth.routes import get_current_user
 
 router = APIRouter()
 
@@ -22,7 +22,7 @@ def list_generation_jobs(
     active_only: bool = False,
     limit: int = 20,
     db: Session = Depends(get_db),
-    current_teacher: User = Depends(get_current_teacher),
+    current_teacher: User = Depends(get_current_user),
 ):
     """This teacher's recent generation jobs for the course.
 
@@ -46,7 +46,7 @@ def get_generation_job(
     course_id: int,
     job_id: int,
     db: Session = Depends(get_db),
-    current_teacher: User = Depends(get_current_teacher),
+    current_teacher: User = Depends(get_current_user),
 ):
     """Polled by the progress modal until the job leaves Queued/Running."""
     job = db.query(ContentGenerationJob).filter(

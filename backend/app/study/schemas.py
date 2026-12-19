@@ -157,3 +157,4 @@ class StudyOverviewOut(BaseModel):
     mastered: int
     due: int
     supports_match: bool
+    is_mine: bool = False  # a student's own private set

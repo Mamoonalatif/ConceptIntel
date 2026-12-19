@@ -159,6 +159,14 @@ export const contentGenerationService = {
     const res = await api.post(`/courses/${courseId}/content/generate-async`, data);
     return res.data;
   },
+  /** Student: one AI call that writes a private flashcard / practice / test set on any course topic. */
+  generateMyPractice: async (courseId: number, data: GenerateContentPayload): Promise<GenerationJob> => {
+    const res = await api.post(`/courses/${courseId}/content/my-practice`, data);
+    return res.data;
+  },
+  deleteMyPractice: async (courseId: number, contentId: number): Promise<void> => {
+    await api.delete(`/courses/${courseId}/content/my-practice/${contentId}`);
+  },
   getJob: async (courseId: number, jobId: number): Promise<GenerationJob> => {
     // Opted out of the GET cache: a poll that returns a 45s-old status would report
     // "Running" long after the job finished.

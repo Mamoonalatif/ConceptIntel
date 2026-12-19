@@ -5,7 +5,8 @@ import {
   Brain, ClipboardCheck, Shuffle, RefreshCw, ArrowLeft, Check, X,
   CheckCircle2, XCircle, Timer, Trophy, AlertTriangle, Layers, ListChecks,
 } from 'lucide-react';
-import { studyService } from '../services/api';
+import { studyService, contentGenerationService } from '../services/api';
+import { MyPracticeMaker } from './MyPracticeMaker';
 import type {
   StudyOverviewItem, LearnQueue, LearnQueueItem, StudyTest, StudyTestResult, MatchSet,
 } from '../services/api';
@@ -95,6 +96,8 @@ export const StudyModes: React.FC<StudyModesProps> = ({ courseId, canSolve = tru
         </div>
       )}
 
+      {canSolve && <MyPracticeMaker courseId={courseId} initialConcept={initialConcept} initialType={initialType} onMade={() => { setNarrow(false); load(); }} />}
+
       <div className="glass-panel rounded-2xl p-6 border border-border shadow-card">
         <h3 className="text-base font-bold text-text-primary flex items-center gap-2 mb-1">
           <Brain className="w-4.5 h-4.5 text-secondary" />
@@ -136,6 +139,7 @@ export const StudyModes: React.FC<StudyModesProps> = ({ courseId, canSolve = tru
                     <p className="text-sm font-bold text-text-primary flex items-start gap-2">
                       <Icon className="w-4 h-4 text-secondary shrink-0 mt-0.5" />
                       <span className="min-w-0">{s.title}</span>
+                      {s.is_mine && <span className="text-[10px] font-bold text-secondary border border-secondary/30 rounded-full px-1.5 py-0.5 shrink-0">My set</span>}
                     </p>
                     <div className="flex flex-wrap items-center gap-1.5 mt-2">
                       <span className={badgeClassFor(s.difficulty)}>{s.difficulty}</span>
@@ -166,6 +170,12 @@ export const StudyModes: React.FC<StudyModesProps> = ({ courseId, canSolve = tru
                         <ClipboardCheck className="w-3.5 h-3.5" />
                         Test
                       </button>
+                      {s.is_mine && (
+                        <button className="btn-ghost text-xs px-3 py-1.5 text-red-500" onClick={async () => {
+                          if (!window.confirm('Delete this set? Only you can see it.')) return;
+                          try { await contentGenerationService.deleteMyPractice(courseId, s.content_id); load(); } catch (e) { setError(apiErrorMessage(e, 'Could not delete it.')); }
+                        }}>Delete</button>
+                      )}
                       {s.supports_match && (
                         <button onClick={() => setActive({ set: s, mode: 'match' })} className="btn-ghost text-xs px-3 py-1.5">
                           <Shuffle className="w-3.5 h-3.5" />

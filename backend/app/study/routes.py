@@ -31,6 +31,7 @@ import random
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from app.courses.access import require_student
@@ -63,7 +64,9 @@ def _get_studyable_content(db: Session, course_id: int, content_id: int, user: U
     ).first()
     if not item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Study set not found")
-    if user.role.lower() == "student" and item.status != "Approved":
+    if item.status == "Private" and item.created_by_teacher_id != user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Study set not found")
+    if user.role.lower() == "student" and item.status not in ("Approved", "Private"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This material hasn't been approved by your instructor yet.",
@@ -111,7 +114,12 @@ def study_overview(
         GeneratedContent.content_type.in_(("flashcard", "mcq", "quiz")),
     )
     if current_user.role.lower() == "student":
-        query = query.filter(GeneratedContent.status == "Approved")
+        query = query.filter(or_(
+            GeneratedContent.status == "Approved",
+            and_(GeneratedContent.status == "Private", GeneratedContent.created_by_teacher_id == current_user.id),
+        ))
+    else:
+        query = query.filter(GeneratedContent.status != "Private")
 
     out: List[StudyOverviewOut] = []
     for item in query.order_by(GeneratedContent.created_at.desc()).all():
@@ -131,6 +139,7 @@ def study_overview(
             # Match needs real term/definition pairs; an MCQ option is meaningless
             # without its distractors, so only flashcards qualify.
             supports_match=item.content_type == "flashcard" and len(items) >= 2,
+            is_mine=item.status == "Private",
         ))
     return out
 

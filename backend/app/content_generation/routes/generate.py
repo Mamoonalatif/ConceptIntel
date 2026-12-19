@@ -18,7 +18,8 @@ from app.content_generation.schemas import GenerateContentRequest, GeneratedCont
 from app.content_generation import service as generation_service
 from app.content_generation.jobs import run_generation_job
 from app.content_generation.routes.common import _to_out, _resolve_target_concept, ensure_groundable, depth_note
-from app.auth.routes import get_current_teacher
+from app.auth.routes import get_current_teacher, get_current_student
+from app.courses.access import assert_course_access
 from app.rag.retrieval import (
     retrieve_for_concept, retrieve_or_raise, format_excerpts, GroundingError, USE_MATERIAL_REQUIRED_MESSAGE,
 )
@@ -233,3 +234,73 @@ def generate_content_async(
 
     background_tasks.add_task(run_generation_job, job.id)
     return GenerationJobOut.model_validate(job)
+
+
+MY_PRACTICE_TYPES = ("flashcard", "mcq", "quiz")
+MY_PRACTICE_MAX_ACTIVE = 2
+
+
+# UI→API: StudyModes.tsx · "Make my own" panel → contentGenerationService.generateMyPractice
+@router.post("/{course_id}/content/my-practice", response_model=GenerationJobOut, status_code=status.HTTP_202_ACCEPTED)
+def generate_my_practice(
+    course_id: int,
+    payload: GenerateContentRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_student: User = Depends(get_current_student),
+):
+    """A student's own flashcards / practice questions / test on any concept of the course. One AI call, only when they click.
+    The set is saved as "Private": only its owner can see or drill it, and a teacher's review queue never holds it."""
+    course = _get_course_or_404(db, course_id)
+    assert_course_access(db, course, current_student)
+    if not course.catalog_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This course has no concept graph yet.")
+    if payload.content_type not in MY_PRACTICE_TYPES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="You can make flashcards, practice questions or a test.")
+    # Students get a plain, course-grounded set: no pasted documents, no multi-concept merges, a modest size.
+    payload.source_text = ""
+    payload.extra_concept_ids = []
+    payload.extra_clo_ids = []
+    payload.clo_id = None
+    payload.target = "concept"
+    payload.use_course_material = True
+    payload.card_count = max(3, min(payload.card_count, 20))
+    payload.question_count = max(3, min(payload.question_count, 15))
+    active = db.query(ContentGenerationJob).filter(
+        ContentGenerationJob.teacher_id == current_student.id,
+        ContentGenerationJob.status.in_(("Queued", "Running")),
+    ).count()
+    if active >= MY_PRACTICE_MAX_ACTIVE:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Two of your sets are still being written. Wait for them to finish.")
+    target = _resolve_target_concept(course.catalog_id, payload)
+    ensure_groundable(db, course_id, payload, target)
+    quota.check_and_increment(db, current_student.id)
+    db.commit()
+    job = ContentGenerationJob(
+        course_id=course_id, teacher_id=current_student.id, status="Queued", stage="Queued",
+        concept_node_id=target["node_id"], concept_name=target["name"],
+        content_type=payload.content_type, difficulty=payload.difficulty,
+        request_json=json.dumps(payload.model_dump()),
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    background_tasks.add_task(run_generation_job, job.id)
+    return GenerationJobOut.model_validate(job)
+
+
+# UI→API: StudyModes.tsx · "Delete" on a student's own set → contentGenerationService.deleteMyPractice
+@router.delete("/{course_id}/content/my-practice/{content_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_my_practice(
+    course_id: int, content_id: int,
+    db: Session = Depends(get_db), current_student: User = Depends(get_current_student),
+):
+    item = db.query(GeneratedContent).filter(
+        GeneratedContent.id == content_id, GeneratedContent.course_id == course_id,
+        GeneratedContent.status == "Private", GeneratedContent.created_by_teacher_id == current_student.id,
+    ).first()
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Practice set not found.")
+    db.delete(item)
+    db.commit()
+    return None
