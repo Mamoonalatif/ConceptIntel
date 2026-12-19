@@ -69,8 +69,19 @@ export interface SimilarityReport {
   material?: { level: 'none' | 'low' | 'medium' | 'high'; max_score: number; matches: { file_name: string; score: number }[] };
   /** Free local style check for AI-like writing: indicators only, never proof. */
   ai_style?: { level: 'none' | 'low' | 'medium'; signals: string[] };
+  /** Result of the optional web search for copied sentences. */
+  web?: { checked_at: string; searched: number; level: 'none' | 'medium' | 'high'; matches: { sentence: string; url: string; title: string }[]; note?: string | null } | null;
   checked_at?: string;
   note?: string;
+}
+
+export interface VivaRecord {
+  questions?: { question: string; listen_for?: string }[];
+  marks?: number | null;
+  max_marks?: number | null;
+  notes?: string;
+  held?: boolean;
+  held_at?: string | null;
 }
 
 // Class-wide misconceptions for one concept.
@@ -152,6 +163,8 @@ export interface SubmissionItem {
   grade_status: 'Ungraded' | 'PendingReview' | 'Approved';
   // Similar-assignment report; null until the background check has run.
   similarity?: SimilarityReport | null;
+  // Teacher's viva record: questions to ask, marks and notes.
+  viva?: VivaRecord | null;
   // AI-detected misconceptions (approved list, or the pending AI draft's).
   misconceptions?: Misconception[] | null;
 }
@@ -277,6 +290,21 @@ export const assignmentService = {
   // Teacher: re-runs the similar-assignment check for all submissions of an assignment.
   checkSimilarity: async (courseId: number, assignmentId: number): Promise<SubmissionItem[]> => {
     const res = await api.post(`/courses/${courseId}/assignments/${assignmentId}/similarity/check`, null, { timeout: 120000 });
+    return res.data;
+  },
+  // Teacher: searches the web for a few sentences of one submission (free Google search, a few queries).
+  webCheck: async (courseId: number, assignmentId: number, submissionId: number): Promise<SubmissionItem> => {
+    const res = await api.post(`/courses/${courseId}/assignments/${assignmentId}/submissions/${submissionId}/web-check`, null, { timeout: 60000 });
+    return res.data;
+  },
+  // Teacher: drafts viva questions about one student's own submission (one AI call).
+  vivaQuestions: async (courseId: number, assignmentId: number, submissionId: number): Promise<SubmissionItem> => {
+    const res = await api.post(`/courses/${courseId}/assignments/${assignmentId}/submissions/${submissionId}/viva/questions`, null, { timeout: 120000 });
+    return res.data;
+  },
+  // Teacher: saves viva marks, notes and the held flag.
+  saveViva: async (courseId: number, assignmentId: number, submissionId: number, body: Partial<VivaRecord>): Promise<SubmissionItem> => {
+    const res = await api.put(`/courses/${courseId}/assignments/${assignmentId}/submissions/${submissionId}/viva`, body);
     return res.data;
   },
   // Teacher: class-wide misconceptions grouped by concept.

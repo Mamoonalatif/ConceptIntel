@@ -8847,6 +8847,17 @@
        }
       ],
       "title": "Text Body"
+     },
+     "viva": {
+      "anyOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Viva"
      }
     },
     "required": [
@@ -10067,6 +10078,70 @@
      "token"
     ],
     "title": "VerifyEmailRequest",
+    "type": "object"
+   },
+   "VivaIn": {
+    "properties": {
+     "held": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Held"
+     },
+     "marks": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Marks"
+     },
+     "max_marks": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Marks"
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Notes"
+     },
+     "questions": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Questions"
+     }
+    },
+    "title": "VivaIn",
     "type": "object"
    }
   },
@@ -15562,6 +15637,214 @@
      }
     ],
     "summary": "Reject Grade",
+    "tags": [
+     "Assignments"
+    ]
+   }
+  },
+  "/api/courses/{course_id}/assignments/{assignment_id}/submissions/{submission_id}/viva": {
+   "put": {
+    "description": "Records the teacher's viva marks, notes and whether the viva has been held. No AI call.",
+    "operationId": "save_viva_api_courses__course_id__assignments__assignment_id__submissions__submission_id__viva_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "assignment_id",
+      "required": true,
+      "schema": {
+       "title": "Assignment Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "submission_id",
+      "required": true,
+      "schema": {
+       "title": "Submission Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/VivaIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SubmissionResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Save Viva",
+    "tags": [
+     "Assignments"
+    ]
+   }
+  },
+  "/api/courses/{course_id}/assignments/{assignment_id}/submissions/{submission_id}/viva/questions": {
+   "post": {
+    "description": "Drafts viva questions about this student's own submission for the teacher to ask in person.",
+    "operationId": "viva_questions_api_courses__course_id__assignments__assignment_id__submissions__submission_id__viva_questions_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "assignment_id",
+      "required": true,
+      "schema": {
+       "title": "Assignment Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "submission_id",
+      "required": true,
+      "schema": {
+       "title": "Submission Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SubmissionResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Viva Questions",
+    "tags": [
+     "Assignments"
+    ]
+   }
+  },
+  "/api/courses/{course_id}/assignments/{assignment_id}/submissions/{submission_id}/web-check": {
+   "post": {
+    "description": "Searches the web for a few distinctive sentences of this one submission (a handful of free searches).",
+    "operationId": "web_check_api_courses__course_id__assignments__assignment_id__submissions__submission_id__web_check_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "assignment_id",
+      "required": true,
+      "schema": {
+       "title": "Assignment Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "submission_id",
+      "required": true,
+      "schema": {
+       "title": "Submission Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SubmissionResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Web Check",
     "tags": [
      "Assignments"
     ]

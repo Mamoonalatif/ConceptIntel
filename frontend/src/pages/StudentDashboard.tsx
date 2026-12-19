@@ -1,6 +1,7 @@
 // StudentDashboard: student home. Shows mastery/enrollment stats, the enrolled-course
 // cards ("My Classes"), a To-Do tab, and a "Join a class" modal using an enrollment code.
 import React, { useState, useEffect } from 'react';
+import { useLiveData } from '../lib/liveSync';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { enrollmentService } from '../services/api';
@@ -67,6 +68,8 @@ const StudentDashboard: React.FC = () => {
   };
 
   // Initial load, then quiet periodic refresh via the shared auto-refresh hook.
+  useLiveData(() => { fetchEnrollments(true); });
+
   useEffect(() => {
     fetchEnrollments();
   }, []);

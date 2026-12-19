@@ -1,6 +1,7 @@
 // Assignments: per-course assignment list. Teachers create/edit/delete assignments, manage an AI-drafted rubric, and review/grade submissions;
 // students see due-date badges and submit (or resubmit) their work and read feedback.
 import React, { useEffect, useState } from 'react';
+import { VivaPanel } from './VivaPanel';
 import {
   ClipboardList, Send, Pencil, Trash2, X, Check, RefreshCw, Paperclip,
   Upload, Download, ChevronDown, ChevronUp, Clock, CheckCircle2, Sparkles, MessageSquare,
@@ -1363,7 +1364,9 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
                                   {sub.feedback}
                                 </div>
                               )}
-                              {editingGradeId !== sub.id && <MisconceptionList items={sub.misconceptions} audience="teacher" />}
+                                              {editingGradeId !== sub.id && <MisconceptionList items={sub.misconceptions} audience="teacher" />}
+                              <VivaPanel courseId={courseId} assignmentId={item.id} sub={sub}
+                                onUpdated={(u) => setSubmissions((prev) => ({ ...prev, [item.id]: (prev[item.id] || []).map((x) => (x.id === u.id ? u : x)) }))} />
 
                               {sub.grade_status === 'PendingReview' && editingGradeId !== sub.id && (
                                 <div className="space-y-1.5">

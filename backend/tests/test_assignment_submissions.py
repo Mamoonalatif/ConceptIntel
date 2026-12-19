@@ -335,3 +335,18 @@ def test_ai_style_and_material_reports_are_local_and_cautious():
     sh = similarity_service._shingles(similarity_service._tokens("the quick brown fox jumps over the lazy dog again and again today"))
     rep = similarity_service.material_report(sh, {"notes.pdf": set(sh), "other.pdf": {"no match here at all"}})
     assert rep["level"] == "high" and rep["matches"][0]["file_name"] == "notes.pdf" and len(rep["matches"]) == 1
+
+
+def test_viva_questions_marks_and_web_check_setup(client, world, monkeypatch):
+    a = _make_assignment(client, world)
+    sid = _submit_text(client, world, a["id"], LONG_ANSWER, n=1).json()["id"]
+    base = f"/api/courses/{world['course']}/assignments/{a['id']}/submissions/{sid}"
+    from app.assignments import viva_service
+    monkeypatch.setattr(viva_service, "generate_questions", lambda *a, **k: [{"question": "Why did you loop here?", "listen_for": "Explains the loop"}])
+    r = client.post(f"{base}/viva/questions", headers=_teacher(world))
+    assert r.status_code == 200 and r.json()["viva"]["questions"][0]["question"].startswith("Why")
+    r = client.put(f"{base}/viva", json={"marks": 7, "max_marks": 10, "notes": "Solid", "held": True}, headers=_teacher(world))
+    viva = r.json()["viva"]
+    assert viva["marks"] == 7 and viva["held"] is True and viva["questions"]  # questions kept
+    assert client.put(f"{base}/viva", json={"marks": 11, "max_marks": 10}, headers=_teacher(world)).status_code == 400
+    assert client.post(f"{base}/web-check", headers=_teacher(world)).status_code == 400  # no search key configured

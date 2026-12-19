@@ -110,6 +110,8 @@ class AssignmentSubmission(Base):
     # Misconceptions the AI found in this submission, copied from the grading result
     # when the grade is approved: [{"concept_name", "misconception", "correction"}].
     misconceptions_json = Column(Text, nullable=True)
+    # Viva record the teacher keeps for this submission: {"questions": [{question, listen_for}], "marks", "max_marks", "notes", "held"}.
+    viva_json = Column(Text, nullable=True)
 
     assignment = relationship("Assignment", back_populates="submissions")
     student = relationship("User")

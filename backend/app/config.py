@@ -40,6 +40,9 @@ class Settings:
 
     # Google Sign-In (OAuth 2.0 client ID from Google Cloud Console, "Web application" type)
     GOOGLE_CLIENT_ID: str = os.getenv("GOOGLE_CLIENT_ID", "")
+    # Optional: Google Programmable Search (free ~100 searches/day) for the assignment web-copy check. Off when unset.
+    GOOGLE_SEARCH_API_KEY: str = os.getenv("GOOGLE_SEARCH_API_KEY", "")
+    GOOGLE_SEARCH_CX: str = os.getenv("GOOGLE_SEARCH_CX", "")
 
     # Public URL of the deployed frontend (e.g. https://conceptintel.vercel.app, no
     # trailing slash needed) - used to build links in outbound emails/notifications

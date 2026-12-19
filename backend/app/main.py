@@ -178,7 +178,7 @@ try:
         # Exam availability window (calendar + reminders); same idempotent pattern.
         conn.execute(text("ALTER TABLE exams ADD COLUMN IF NOT EXISTS opens_at TIMESTAMP"))
         conn.execute(text("ALTER TABLE exams ADD COLUMN IF NOT EXISTS closes_at TIMESTAMP"))
-        for _col in ("extracted_text", "similarity_json", "misconceptions_json", "text_body"):
+        for _col in ("extracted_text", "similarity_json", "misconceptions_json", "text_body", "viva_json"):
             conn.execute(text(f"ALTER TABLE assignment_submissions ADD COLUMN IF NOT EXISTS {_col} TEXT"))
         # Typed-text submissions have no file, so the file columns must accept NULL
         # (idempotent: dropping NOT NULL on an already-nullable column is a no-op).

@@ -12,6 +12,7 @@ import { downloadContentHtml, downloadContentJson, printContent } from '../../li
 import { apiErrorMessage } from '../../lib/apiError';
 import { ContentEditor } from './ContentEditor';
 import { badgeClassFor } from '../../lib/difficulty';
+import { useLiveData } from '../../lib/liveSync';
 
 // Props: course id, and whether the viewer is a teacher/manager (students only see approved items and fewer controls).
 interface ContentLibraryProps {
@@ -83,8 +84,8 @@ export const ContentLibrary: React.FC<ContentLibraryProps> = ({ courseId, canMan
   const [bulkBusy, setBulkBusy] = useState(false);
 
   // Fetches all content items for this course.
-  const load = async () => {
-    setLoading(true);
+  const load = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       setItems(await contentGenerationService.list(courseId));
     } catch (err) {
@@ -93,6 +94,9 @@ export const ContentLibrary: React.FC<ContentLibraryProps> = ({ courseId, canMan
       setLoading(false);
     }
   };
+
+  // Re-read quietly whenever anyone saves anything (e.g. a teacher approves an item), so the change shows within seconds.
+  useLiveData(() => load(true));
 
   // Load the library on mount and when the course changes.
   useEffect(() => {
@@ -352,7 +356,7 @@ export const ContentLibrary: React.FC<ContentLibraryProps> = ({ courseId, canMan
               </button>
             ))}
           </div>
-          <button onClick={load} className="btn-ghost text-xs px-2.5 py-1.5" title="Refresh">
+          <button onClick={() => load()} className="btn-ghost text-xs px-2.5 py-1.5" title="Refresh">
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
         </div>

@@ -121,6 +121,8 @@ class SubmissionResponse(BaseModel):
     similarity: Optional[dict] = None
     # AI-detected misconceptions: from the approved grade, or the pending AI draft.
     misconceptions: Optional[list[dict]] = None
+    # Viva record (teacher-only): questions to ask, marks and notes.
+    viva: Optional[dict] = None
 
     class Config:
         from_attributes = True

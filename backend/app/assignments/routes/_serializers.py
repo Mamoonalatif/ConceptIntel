@@ -145,6 +145,7 @@ def _submission_to_response(s: AssignmentSubmission) -> SubmissionResponse:
         grade_status=s.grade_status,
         similarity=json.loads(s.similarity_json) if s.similarity_json else None,
         misconceptions=_submission_misconceptions(s),
+        viva=json.loads(s.viva_json) if s.viva_json else None,
     )
 
 

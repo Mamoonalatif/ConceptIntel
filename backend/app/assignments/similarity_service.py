@@ -216,7 +216,12 @@ def refresh_similarity(db: Session, assignment_id: int) -> int:
         matches.sort(key=lambda m: -m["score"])
         matches = matches[:MAX_MATCHES]
         top = matches[0]["score"] if matches else 0.0
+        try:
+            kept_web = json.loads(sub.similarity_json or "{}").get("web")
+        except ValueError:
+            kept_web = None
         sub.similarity_json = json.dumps({
+            "web": kept_web,
             "checked_at": now, "level": classify(top) if matches else "none",
             "max_score": top, "matches": matches,
             "material": material_report(me["shingles"], material),

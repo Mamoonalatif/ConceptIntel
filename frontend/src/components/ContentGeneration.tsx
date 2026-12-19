@@ -2,6 +2,7 @@
 // language and optional source document, starts an async generation job, then reviews (approve/reject) and browses the results.
 // Used as an embedded card in CourseDetail or as a standalone "page" layout.
 import React, { useEffect, useMemo, useState } from 'react';
+import { useLiveData } from '../lib/liveSync';
 import {
   Sparkles, RefreshCw, Layers, ListChecks, BookOpen, Check, X, Search,
   ChevronDown, ChevronUp, Trash2, XCircle, CornerLeftUp, GitMerge,
@@ -163,8 +164,8 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
   // embedded CourseDetail card shows the course's items unfiltered.
 
   // Load this course's generated content items.
-  const fetchItems = async () => {
-    setLoading(true);
+  const fetchItems = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       setItems(await contentGenerationService.list(courseId));
     } catch (err) {
@@ -173,6 +174,9 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
       setLoading(false);
     }
   };
+
+  // Approvals and edits made elsewhere show up within seconds, without a spinner.
+  useLiveData(() => fetchItems(true));
 
   // On mount / course change: load items, and (teachers only) the list of concepts that material can be generated for.
   useEffect(() => {

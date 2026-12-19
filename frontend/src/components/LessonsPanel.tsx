@@ -5,6 +5,7 @@ import { BookOpen, ChevronDown, ChevronUp, FileText, Layers, Presentation, ListC
 import api from '../services/api';
 import { apiErrorMessage } from '../lib/apiError';
 import { FoxSpinner } from './FoxSpinner';
+import { useLiveData } from '../lib/liveSync';
 
 interface Item { kind: string; id: number; title: string; topic: string; merged: boolean }
 interface Day { key: string; heading: string; day: number; topics: string[]; items: Item[]; summary: string }
@@ -24,13 +25,18 @@ export const LessonsPanel: React.FC<{ courseId: number }> = ({ courseId }) => {
   const [error, setError] = useState('');
   const [open, setOpen] = useState<Set<number>>(new Set());
 
-  useEffect(() => {
+  const load = (first: boolean) =>
     api.get<Week[]>(`/automation/course/${courseId}/lessons`).then((r) => {
       setWeeks(r.data);
-      const first = r.data.findIndex((w) => w.item_count > 0);  // open the first week that has something to read
-      setOpen(new Set(first >= 0 ? [first] : []));
+      if (first) {
+        const f = r.data.findIndex((w) => w.item_count > 0);  // open the first week that has something to read
+        setOpen(new Set(f >= 0 ? [f] : []));
+      }
     }).catch((e) => setError(apiErrorMessage(e, 'Could not load the lessons.')));
-  }, [courseId]);
+
+  useEffect(() => { load(true); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [courseId]);
+  // Whatever a teacher approves appears here within seconds, and the weeks you opened stay open.
+  useLiveData(() => { load(false); });
 
   if (error) return <p className="text-sm text-rose-500">{error}</p>;
   if (!weeks) return <div className="flex justify-center py-10"><FoxSpinner /></div>;
