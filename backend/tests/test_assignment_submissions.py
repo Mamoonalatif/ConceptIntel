@@ -380,3 +380,14 @@ def test_approve_all_returns_every_pending_ai_grade(client, world, monkeypatch):
     r = client.post(f"{base}/grades/approve-all", headers=_teacher(world))
     assert r.status_code == 200
     assert [s["grade_status"] for s in r.json()] == ["Approved"]
+
+
+def test_task_scores_are_cleaned_and_shown_task_by_task():
+    tasks = [{"title": "Predict output", "marks": 10, "description": "x"}, {"title": "Write a program", "marks": 20, "description": "y"}]
+    raw = [{"task": 1, "marks_earned": 15, "why": "Correct output."}, {"task": 2, "marks_earned": 12.5, "why": "Missing the file check."}]
+    clean = grading_service._clean_task_scores(raw, tasks)
+    assert clean[0]["marks_earned"] == 10.0 and clean[1]["max_marks"] == 20.0  # clamped to the task's max
+    text = grading_service.format_feedback_text({"overall_feedback": "Solid work.", "task_scores": clean, "criterion_scores": [{"title": "C", "points_earned": 1, "max_points": 2}]})
+    assert "- Task 1: Predict output (10/10): Correct output." in text and "- Task 2: Write a program (12.5/20)" in text
+    assert "C (1/2)" not in text  # tasks only
+    assert grading_service._clean_task_scores(raw, None) == []

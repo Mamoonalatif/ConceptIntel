@@ -61,6 +61,9 @@ def _search(sentence: str) -> List[Dict]:
         params={"key": settings.GOOGLE_SEARCH_API_KEY, "cx": settings.GOOGLE_SEARCH_CX, "q": f'"{sentence}"', "num": 3},
         timeout=15,
     )
+    if r.status_code == 403:
+        raise RuntimeError("Google no longer gives new projects the Custom Search API, so this Google key cannot work. "
+                           "Get a free key at serper.dev and put it in backend/.env as SERPER_API_KEY=..., then restart the backend.")
     if r.status_code != 200:
         raise RuntimeError(f"Search failed ({r.status_code}): {(r.json().get('error', {}) or {}).get('message', 'unknown error')}")
     return r.json().get("items") or []

@@ -146,6 +146,7 @@ def grade_submission_text(
     concepts: List[Dict[str, str]],
     course_material: str = "",
     rubric_criteria: Optional[List[Dict[str, Any]]] = None,
+    tasks: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """concepts: [{"name": ..., "description": ...}, ...] from the course's
     concept graph (empty list is fine - grades generally against the brief).
@@ -213,12 +214,22 @@ introduce, and do not treat these excerpts as a model answer.
             rubric_line_parts.append(line)
         rubric_block = f"\nGrading rubric for this assignment (use these exact criterion/level ids):\n{chr(10).join(rubric_line_parts)}\n"
 
+    task_block = ""
+    if tasks:
+        task_lines = "\n".join(f"- Task {i + 1}: {t.get('title', '')} (max {t.get('marks') or '?'} marks): {t.get('description', '')}" for i, t in enumerate(tasks))
+        task_block = f"""
+The assignment has these numbered tasks. ALSO return "task_scores": one entry per task, in order, as
+{{"task": 1, "title": "...", "marks_earned": 6, "max_marks": 10, "why": "..."}}. marks_earned is a number from 0 to that
+task's max. "why" is ONE short sentence (under 20 words) saying what earned or lost the marks. Keep it factual.
+{task_lines}
+"""
+
     user_content = f"""Assignment: {assignment_title}
 Instructions: {assignment_description or 'No additional instructions provided.'}
 
 Course concepts this assignment may draw on:
 {concept_list}
-{material_block}{rubric_block}
+{material_block}{rubric_block}{task_block}
 Student's submission (extracted text, first 12000 characters):
 \"\"\"
 {submission_text[:12000]}
@@ -259,6 +270,7 @@ Student's submission (extracted text, first 12000 characters):
                 brevity = "\n\nIMPORTANT: your last answer was cut off for being too long. Keep every feedback sentence under 20 words and list at most 6 concept_scores and 3 misconceptions."
                 raise ValueError("The model's answer was cut off (too long); retrying with shorter feedback.")
             data = json.loads(raw_content)
+            data["task_scores"] = _clean_task_scores(data.get("task_scores"), tasks)
             data.setdefault("concept_scores", [])
             data.setdefault("criterion_scores", [])
             # Keep only well-formed misconception entries (the model occasionally returns strings).
@@ -321,12 +333,38 @@ Student's submission (extracted text, first 12000 characters):
     raise RuntimeError(f"Grading call failed after 3 attempts: {last_error}")
 
 
+def _clean_task_scores(raw: Any, tasks: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """Keeps one well-formed entry per task: marks clamped to 0..max, a one-line reason, the task's own title and max."""
+    if not tasks or not isinstance(raw, list):
+        return []
+    out = []
+    for i, t in enumerate(tasks):
+        mine = next((r for r in raw if isinstance(r, dict) and str(r.get("task")) == str(i + 1)), None) or (raw[i] if i < len(raw) and isinstance(raw[i], dict) else None)
+        if not mine:
+            continue
+        try:
+            max_marks = float(t.get("marks") or mine.get("max_marks") or 0)
+            earned = float(mine.get("marks_earned") or 0)
+        except (TypeError, ValueError):
+            continue
+        earned = max(0.0, min(earned, max_marks)) if max_marks else max(0.0, earned)
+        out.append({"task": i + 1, "title": str(t.get("title") or mine.get("title") or f"Task {i + 1}"),
+                    "marks_earned": round(earned, 1), "max_marks": round(max_marks, 1), "why": str(mine.get("why") or "").strip()})
+    return out
+
+
 def format_feedback_text(result: Dict[str, Any]) -> str:
     """Renders the structured grading result into the single Text field
     AssignmentSubmission.feedback actually has - a short overall summary followed
     by one line per rubric criterion (if a rubric was used) or per concept, so a
     student sees exactly where they lost/kept marks."""
     lines = [result.get("overall_feedback", "").strip(), ""]
+    if result.get("task_scores"):
+        # Graded task by task: one short line per task with its marks and the reason. (The criterion/concept scores are
+        # still stored for attainment and mastery; they just are not repeated in the text.)
+        for t in result["task_scores"]:
+            lines.append(f"- Task {t['task']}: {t['title']} ({t['marks_earned']:g}/{t['max_marks']:g}): {t['why']}")
+        return "\n".join(lines).strip()
     for c in result.get("criterion_scores", []):
         level_suffix = f" [{c['level_label']}]" if c.get("level_label") else ""
         lines.append(f"- {c.get('title', 'Criterion')} ({c.get('points_earned', 0)}/{c.get('max_points', 0)}){level_suffix}: {c.get('feedback', '')}")

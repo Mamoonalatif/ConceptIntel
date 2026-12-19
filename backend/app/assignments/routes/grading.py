@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.courses.access import get_course_or_404 as _get_course_or_404
 from app.database.connection import get_db
-from app.database.models import AssignmentSubmission, User, Rubric, CLOAttainment, CLOAttainmentEvidence
+from app.database.models import GeneratedContent, AssignmentSubmission, User, Rubric, CLOAttainment, CLOAttainmentEvidence
 from app.assignments.schemas import SubmissionResponse, ManualGradeUpdate, GradeApproveRequest
 from app.auth.routes import get_current_teacher
 from app.notifications.service import create_notification
@@ -73,6 +73,18 @@ def _release_grading_lock(db: Session, submission_id: int) -> None:
         {"grading_locked_at": None}, synchronize_session=False
     )
     db.commit()
+
+
+
+def _assignment_tasks(db: Session, assignment) -> list:
+    """The numbered tasks of the AI-drafted handout this assignment was made from (empty for hand-made assignments)."""
+    if not assignment.source_content_id:
+        return []
+    item = db.query(GeneratedContent).filter(GeneratedContent.id == assignment.source_content_id).first()
+    try:
+        return [t for t in (json.loads(item.payload_json or "{}").get("tasks") or []) if isinstance(t, dict)] if item else []
+    except ValueError:
+        return []
 
 
 # UI→API: Assignments.tsx · "SubmissionId" button (handleGrade) → assignmentService.gradeSubmission
@@ -144,6 +156,7 @@ def grade_submission(
             result = grading_service.grade_submission_text(
                 assignment.title, assignment.description, submission_text, concepts,
                 course_material=course_material, rubric_criteria=rubric_criteria_for_prompt,
+                **({"tasks": _assignment_tasks(db, assignment)} if _assignment_tasks(db, assignment) else {}),
             )
         except ValueError as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
