@@ -91,6 +91,7 @@ from app.database.models.graph import (
     GraphEditProposal,
 )
 from app.database.models.outcomes import (
+    OutcomeChangeRequest,
     GraduateAttribute,
     PLO,
     PLOGAMap,

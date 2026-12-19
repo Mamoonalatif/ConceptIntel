@@ -27,6 +27,7 @@ import { useAuth } from '../context/AuthContext';
 import type { ConceptRelation, ConceptRelationType } from '../services/graph';
 import { graphService, courseService, contentGenerationService, outcomesService, clearApiCache } from '../services/api';
 import { FoxSpinner } from '../components/FoxSpinner';
+import { OutcomesPanel } from '../components/OutcomesPanel';
 import type { CLO, PLO } from '../services/api';
 import { apiErrorMessage } from '../lib/apiError';
 import { layoutPrerequisiteGraph } from '../lib/graphLayout';
@@ -167,6 +168,8 @@ const KnowledgeGraphInner: React.FC = () => {
   const [outcomeNodes, setOutcomeNodes] = useState<Node[]>([]);
   const [outcomeEdges, setOutcomeEdges] = useState<Edge[]>([]);
   const [loadingOutcomes, setLoadingOutcomes] = useState(false);
+  const [outcomeTick, setOutcomeTick] = useState(0);
+  const [gaList, setGaList] = useState<Array<{ id: number; code: string; title: string; description: string | null }>>([]);
   const [concepts, setConcepts] = useState<Concept[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -382,6 +385,7 @@ const KnowledgeGraphInner: React.FC = () => {
   // Load the graph when the course id changes; load the list of PLOs once on mount.
   useEffect(() => { if (idNum) loadGraphData(); }, [courseId]);
   useEffect(() => { outcomesService.listPLOs().then(setPlos).catch(() => setPlos([])); }, []);
+  useEffect(() => { outcomesService.listGAs().then(setGaList).catch(() => setGaList([])); }, []);
 
   // ── Load the Outcomes view (Concept -> CLO -> PLO -> GA) ──
   // Three ranked columns, left to right: CLO, PLO, GA. A concept edge into a CLO
@@ -480,7 +484,7 @@ const KnowledgeGraphInner: React.FC = () => {
       if (!cancelled) { setOutcomeNodes([]); setOutcomeEdges([]); }
     }).finally(() => { if (!cancelled) setLoadingOutcomes(false); });
     return () => { cancelled = true; };
-  }, [graphView, catalogId]);
+  }, [graphView, catalogId, outcomeTick]);
 
   // Re-centre the canvas after switching between the Concepts and Outcomes views (each is its own canvas and would
   // otherwise keep the other one's viewport, so the graph looked like it had vanished).
@@ -1223,6 +1227,8 @@ const KnowledgeGraphInner: React.FC = () => {
                 </p>
               </div>
             ) : (
+              <div className="h-full flex">
+                <div className="flex-1 min-w-0 h-full">
               <ReactFlow
                 nodes={outcomeNodes}
                 edges={outcomeEdges}
@@ -1235,6 +1241,22 @@ const KnowledgeGraphInner: React.FC = () => {
                 <Background color="#dde3f0" gap={20} size={1} />
                 <Controls />
               </ReactFlow>
+                </div>
+                {/* What GA / PLO / CLO are, their full text, and editing (with approval for non-owners). */}
+                <OutcomesPanel
+                  catalogId={catalogId}
+                  gas={gaList as any}
+                  plos={plos.filter((p) => outcomeNodes.some((n) => n.id === `plo-plo_${p.id}`))}
+                  allPlos={plos}
+                  clos={clos}
+                  onChanged={() => {
+                    setOutcomeTick((t) => t + 1);
+                    if (catalogId) outcomesService.listCLOs(catalogId).then(setClos).catch(() => undefined);
+                    outcomesService.listPLOs().then(setPlos).catch(() => undefined);
+                    outcomesService.listGAs().then(setGaList).catch(() => undefined);
+                  }}
+                />
+              </div>
             )
           ) : isTeacher ? (
             <ReactFlow

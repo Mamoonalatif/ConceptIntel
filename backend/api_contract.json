@@ -1309,6 +1309,174 @@
     "title": "ChangePasswordRequest",
     "type": "object"
    },
+   "ChangeRequestCreate": {
+    "properties": {
+     "action": {
+      "title": "Action",
+      "type": "string"
+     },
+     "catalog_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Catalog Id"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "payload": {
+      "default": {},
+      "title": "Payload",
+      "type": "object"
+     },
+     "target_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Id"
+     }
+    },
+    "required": [
+     "kind",
+     "action"
+    ],
+    "title": "ChangeRequestCreate",
+    "type": "object"
+   },
+   "ChangeRequestOut": {
+    "properties": {
+     "action": {
+      "title": "Action",
+      "type": "string"
+     },
+     "can_decide": {
+      "default": false,
+      "title": "Can Decide",
+      "type": "boolean"
+     },
+     "catalog_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Catalog Id"
+     },
+     "created_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Created At"
+     },
+     "decided_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decided At"
+     },
+     "decided_by_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decided By Name"
+     },
+     "decision_note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decision Note"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "payload": {
+      "title": "Payload",
+      "type": "object"
+     },
+     "requested_by_id": {
+      "title": "Requested By Id",
+      "type": "integer"
+     },
+     "requested_by_name": {
+      "title": "Requested By Name",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     },
+     "target_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Id"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "action",
+     "target_id",
+     "catalog_id",
+     "payload",
+     "summary",
+     "status",
+     "requested_by_id",
+     "requested_by_name"
+    ],
+    "title": "ChangeRequestOut",
+    "type": "object"
+   },
    "ChapterContextItem": {
     "description": "What one chapter says about one concept. `adds_nothing` marks a chapter that\nmerely re-uses an existing concept: the link is kept, the summary stays empty.",
     "properties": {
@@ -2883,6 +3051,30 @@
      "rubric_id"
     ],
     "title": "CreatedAssignmentOut",
+    "type": "object"
+   },
+   "DecisionIn": {
+    "properties": {
+     "approve": {
+      "title": "Approve",
+      "type": "boolean"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note"
+     }
+    },
+    "required": [
+     "approve"
+    ],
+    "title": "DecisionIn",
     "type": "object"
    },
    "DeclareChaptersIn": {
@@ -22294,6 +22486,183 @@
     ]
    }
   },
+  "/api/outcomes/change-requests": {
+   "get": {
+    "description": "The requests this person made, plus every request they are allowed to decide.",
+    "operationId": "list_changes_api_outcomes_change_requests_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "catalog_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Catalog Id"
+      }
+     },
+     {
+      "in": "query",
+      "name": "status_filter",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status Filter"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ChangeRequestOut"
+         },
+         "title": "Response List Changes Api Outcomes Change Requests Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "List Changes",
+    "tags": [
+     "Outcomes (CLO/PLO/GA)"
+    ]
+   },
+   "post": {
+    "description": "Propose (or, for the owner, make) a change to a CLO, PLO or GA.",
+    "operationId": "submit_change_api_outcomes_change_requests_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChangeRequestCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChangeRequestOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Submit Change",
+    "tags": [
+     "Outcomes (CLO/PLO/GA)"
+    ]
+   }
+  },
+  "/api/outcomes/change-requests/{request_id}/decision": {
+   "post": {
+    "operationId": "decide_change_api_outcomes_change_requests__request_id__decision_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "request_id",
+      "required": true,
+      "schema": {
+       "title": "Request Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DecisionIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChangeRequestOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Decide Change",
+    "tags": [
+     "Outcomes (CLO/PLO/GA)"
+    ]
+   }
+  },
   "/api/outcomes/clos": {
    "get": {
     "description": "Every CLO for one catalog subject - the list a rubric-criterion or\ncontent-generation \"link to CLO\" dropdown populates from.",
@@ -22346,7 +22715,7 @@
     ]
    },
    "post": {
-    "description": "A curriculum editor creates a CLO (code unique per catalog subject); synced to Neo4j.",
+    "description": "The course coordinator creates a CLO (code unique per catalog subject); synced to Neo4j. A teacher proposes\nit through POST /outcomes/change-requests instead.",
     "operationId": "create_clo_api_outcomes_clos_post",
     "requestBody": {
      "content": {
@@ -22441,7 +22810,7 @@
   },
   "/api/outcomes/clos/{clo_id}": {
    "delete": {
-    "description": "Delete a CLO with its PLO and concept links, and its Neo4j node.",
+    "description": "Delete a CLO with its PLO and concept links, and its Neo4j node (course coordinator; a teacher proposes it instead).",
     "operationId": "delete_clo_api_outcomes_clos__clo_id__delete",
     "parameters": [
      {
@@ -22482,7 +22851,7 @@
   },
   "/api/outcomes/clos/{clo_id}/plos": {
    "put": {
-    "description": "Replace which PLOs a CLO maps to, in Postgres then Neo4j.",
+    "description": "Replace which PLOs a CLO maps to, in Postgres then Neo4j (course coordinator; a teacher proposes it instead).",
     "operationId": "set_clo_plos_api_outcomes_clos__clo_id__plos_put",
     "parameters": [
      {

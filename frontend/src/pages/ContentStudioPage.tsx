@@ -79,7 +79,9 @@ export const ContentStudioPage: React.FC = () => {
   // so a student following a bookmarked or shared ?tab=generate link lands somewhere
   // real. The tab strip below already hides these; this covers the URL.
   const tab: StudioTab =
-    !canAuthor && (requestedTab === 'generate' || requestedTab === 'bank') ? 'library' : requestedTab;
+    !canAuthor && (requestedTab === 'generate' || requestedTab === 'bank') ? 'library'
+    : canAuthor && requestedTab === 'practice' ? 'notes' // students-only tab: a teacher with an old link lands on the notes
+    : requestedTab;
   // Switch tab by writing ?tab= into the URL (keeps other params).
   const setTab = (next: StudioTab) => {
     const params = new URLSearchParams(searchParams);
@@ -239,7 +241,8 @@ export const ContentStudioPage: React.FC = () => {
                 { key: 'notes', label: 'Lecture notes', icon: NotebookPen },
                 { key: 'files', label: 'Lecture files', icon: FileText },
                 { key: 'study', label: 'Learn / Test / Match', icon: Brain },
-                { key: 'practice', label: 'Practice & progress', icon: Target },
+                // Mock tests and practice stats are for students; a teacher has nothing to practise here.
+                ...(!canAuthor ? [{ key: 'practice', label: 'Practice & progress', icon: Target }] as const : []),
                 { key: 'exams', label: 'Exams', icon: FileCheck2 },
                 { key: 'live', label: 'Live quiz', icon: Radio },
                 ...(canAuthor ? [{ key: 'bank', label: 'Question bank', icon: Library }] as const : []),
@@ -283,7 +286,7 @@ export const ContentStudioPage: React.FC = () => {
             {courseId && tab === 'study' && (
               <StudyModes key={`s-${courseId}`} courseId={courseId} canSolve={!canAuthor} />
             )}
-            {courseId && tab === 'practice' && (
+            {courseId && tab === 'practice' && !canAuthor && (
               <PracticeHub key={`p-${courseId}`} courseId={courseId} canSolve={!canAuthor} />
             )}
             {courseId && tab === 'live' && (

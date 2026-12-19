@@ -172,3 +172,25 @@ class PLOAttainment(Base):
 
     student = relationship("User")
     plo = relationship("PLO")
+
+
+class OutcomeChangeRequest(Base):
+    """A proposed change to a CLO, PLO or GA. A teacher's edit is stored here as "pending" and only applied when the
+    person who owns that outcome approves it (course coordinator for a CLO, program coordinator or admin for a PLO,
+    admin for a GA). Someone who already owns it has the change applied straight away and it is recorded as approved."""
+    __tablename__ = "outcome_change_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    kind = Column(String, nullable=False)  # clo | plo | ga
+    action = Column(String, nullable=False)  # create | update | delete | set_plos
+    target_id = Column(Integer, nullable=True)  # id of the CLO/PLO/GA being changed (none for create)
+    catalog_id = Column(Integer, ForeignKey("course_catalog.id"), nullable=True, index=True)  # subject it was asked from
+    program_id = Column(Integer, nullable=True)  # program of the PLO, for permission checks
+    payload = Column(Text, nullable=False, default="{}")  # JSON of the new values
+    summary = Column(String, nullable=False, default="")
+    requested_by_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    status = Column(String, nullable=False, default="pending", index=True)  # pending | approved | rejected
+    decided_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    decided_at = Column(DateTime, nullable=True)
+    decision_note = Column(Text, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())

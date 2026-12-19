@@ -50,6 +50,7 @@ from app.practice.routes import router as practice_router
 from app.live.routes import router as live_router
 from app.adaptive_engine.routes import router as adaptive_engine_router
 from app.outcomes.routes import router as outcomes_router
+from app.outcomes.change_requests import router as outcome_changes_router
 from app.automation.routes import router as automation_router
 
 logger = logging.getLogger("conceptintel")
@@ -410,6 +411,7 @@ app.include_router(practice_router, prefix="/api")
 app.include_router(live_router, prefix="/api")
 app.include_router(adaptive_engine_router, prefix="/api")
 app.include_router(outcomes_router, prefix="/api")
+app.include_router(outcome_changes_router, prefix="/api")
 app.include_router(automation_router, prefix="/api")
 
 

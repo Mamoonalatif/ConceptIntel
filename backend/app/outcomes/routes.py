@@ -30,6 +30,15 @@ def get_current_curriculum_editor(current_user: User = Depends(get_current_user)
     return current_user
 
 
+def _require_owner(db: Session, user: User, catalog_id: int) -> None:
+    from app.outcomes.change_requests import can_manage_catalog
+    if not can_manage_catalog(db, user, catalog_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the course coordinator can change CLOs directly. Send it as a change request instead.",
+        )
+
+
 # ── Graduate Attributes (global, admin-managed) ───────────────────────────
 @router.get("/gas", response_model=list[schemas.GAOut])
 def list_gas(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -172,7 +181,9 @@ def list_clos(catalog_id: int, db: Session = Depends(get_db), current_user: User
 
 @router.post("/clos", response_model=schemas.CLOOut, status_code=status.HTTP_201_CREATED)
 def create_clo(payload: schemas.CLOCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_curriculum_editor)):
-    """A curriculum editor creates a CLO (code unique per catalog subject); synced to Neo4j."""
+    """The course coordinator creates a CLO (code unique per catalog subject); synced to Neo4j. A teacher proposes
+    it through POST /outcomes/change-requests instead."""
+    _require_owner(db, current_user, payload.catalog_id)
     if db.query(CLO).filter(CLO.catalog_id == payload.catalog_id, CLO.code == payload.code).first():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"CLO code '{payload.code}' already exists for this course.")
     clo = CLO(
@@ -191,10 +202,11 @@ def create_clo(payload: schemas.CLOCreate, db: Session = Depends(get_db), curren
 
 @router.put("/clos/{clo_id}/plos", response_model=schemas.CLOOut)
 def set_clo_plos(clo_id: int, payload: schemas.CLOPLOLinkRequest, db: Session = Depends(get_db), current_user: User = Depends(get_current_curriculum_editor)):
-    """Replace which PLOs a CLO maps to, in Postgres then Neo4j."""
+    """Replace which PLOs a CLO maps to, in Postgres then Neo4j (course coordinator; a teacher proposes it instead)."""
     clo = db.query(CLO).filter(CLO.id == clo_id).first()
     if not clo:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CLO not found")
+    _require_owner(db, current_user, clo.catalog_id)
 
     db.query(CLOPLOMap).filter(CLOPLOMap.clo_id == clo_id).delete()
     for plo_id in payload.plo_ids:
@@ -209,10 +221,11 @@ def set_clo_plos(clo_id: int, payload: schemas.CLOPLOLinkRequest, db: Session = 
 
 @router.delete("/clos/{clo_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_clo(clo_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_curriculum_editor)):
-    """Delete a CLO with its PLO and concept links, and its Neo4j node."""
+    """Delete a CLO with its PLO and concept links, and its Neo4j node (course coordinator; a teacher proposes it instead)."""
     clo = db.query(CLO).filter(CLO.id == clo_id).first()
     if not clo:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CLO not found")
+    _require_owner(db, current_user, clo.catalog_id)
     db.query(CLOPLOMap).filter(CLOPLOMap.clo_id == clo_id).delete()
     db.query(ConceptCLOMap).filter(ConceptCLOMap.clo_id == clo_id).delete()
     db.delete(clo)

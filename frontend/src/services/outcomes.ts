@@ -32,8 +32,33 @@ export interface CLO {
   created_at: string;
 }
 
+// A proposed (or already applied) edit to a CLO, PLO or GA. A teacher's edit waits as 'pending' for its owner.
+export interface OutcomeChange {
+  id: number;
+  kind: 'clo' | 'plo' | 'ga';
+  action: 'create' | 'update' | 'delete' | 'set_plos';
+  target_id: number | null;
+  catalog_id: number | null;
+  payload: Record<string, any>;
+  summary: string;
+  status: 'pending' | 'approved' | 'rejected';
+  requested_by_id: number;
+  requested_by_name: string;
+  decided_by_name: string | null;
+  decision_note: string | null;
+  created_at: string | null;
+  decided_at: string | null;
+  can_decide: boolean;
+}
+
 // Outcomes: GA/PLO/CLO CRUD and mappings, concept-to-CLO tagging, outcomes graph and student attainment.
 export const outcomesService = {
+  submitChange: async (body: { kind: string; action: string; target_id?: number | null; catalog_id?: number | null; payload: Record<string, any> }): Promise<OutcomeChange> =>
+    (await api.post('/outcomes/change-requests', body)).data,
+  listChanges: async (catalogId?: number | null): Promise<OutcomeChange[]> =>
+    (await api.get('/outcomes/change-requests', { params: catalogId ? { catalog_id: catalogId } : {} })).data,
+  decideChange: async (id: number, approve: boolean, note?: string): Promise<OutcomeChange> =>
+    (await api.post(`/outcomes/change-requests/${id}/decision`, { approve, note })).data,
   // Graduate attributes.
   listGAs: async (): Promise<GA[]> => (await api.get('/outcomes/gas')).data,
   createGA: async (data: { code: string; title: string; description?: string }): Promise<GA> =>
