@@ -3,7 +3,7 @@
 //
 // A page opts in with useLiveData(reload). Reloading only re-fetches: it never touches what someone is typing.
 import { useEffect, useRef } from 'react';
-import api, { clearApiCache } from '../services/http';
+import api, { clearApiCache, setSyncStamp } from '../services/http';
 
 const EVENT = 'ci:data-changed';
 const POLL_MS = 4000;
@@ -17,7 +17,8 @@ async function check() {
     const base = String(api.defaults.baseURL || '').replace(/\/$/, '');
     const r = await fetch(`${base}/sync/version`, { cache: 'no-store' });
     if (!r.ok) return;
-    const { version } = await r.json();
+    const { version, boot } = await r.json();
+    setSyncStamp(`${boot ?? ''}:${version}`);
     if (last !== null && version !== last) {
       clearApiCache();
       window.dispatchEvent(new Event(EVENT));

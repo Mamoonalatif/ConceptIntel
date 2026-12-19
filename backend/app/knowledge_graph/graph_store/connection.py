@@ -141,6 +141,8 @@ class Neo4jConnectionMixin:
             if _WRITE_CYPHER.search(query_str):
                 # Any write makes the cached whole-graph reads stale - drop them all (see catalog_reads).
                 GRAPH_CACHE.clear()
+                from app.core.cache import cache
+                cache.delete_prefix("graph:")
             return rows
         except Exception as e:
             # _ensure_connected() only helps when self.driver is already None - it

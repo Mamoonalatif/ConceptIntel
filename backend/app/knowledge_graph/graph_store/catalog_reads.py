@@ -42,6 +42,11 @@ class CatalogGraphReadMixin:
         if hit and time.monotonic() - hit[0] < GRAPH_CACHE_TTL:
             # Copies, so a caller that edits the nodes it was handed can't corrupt later requests.
             return {"nodes": [dict(n) for n in hit[1]["nodes"]], "edges": [dict(e) for e in hit[1]["edges"]]}
+        from app.core.cache import cache
+        shared = cache.get_json(f"graph:{catalog_id}") if cache.page_cache and not strict else None
+        if shared and shared.get("nodes"):
+            GRAPH_CACHE[catalog_id] = (time.monotonic(), shared)
+            return {"nodes": [dict(n) for n in shared["nodes"]], "edges": [dict(e) for e in shared["edges"]]}
         nodes_res = self.query(node_query, {"catalog_id": catalog_id}, raise_on_error=strict)
 
         rel_query = """
@@ -60,6 +65,8 @@ class CatalogGraphReadMixin:
         }
         if nodes_res:  # never cache an empty result: it may just mean Neo4j was briefly unreachable
             GRAPH_CACHE[catalog_id] = (time.monotonic(), {"nodes": [dict(n) for n in nodes_res], "edges": [dict(e) for e in graph["edges"]]})
+            if cache.page_cache:
+                cache.set_json(f"graph:{catalog_id}", {"nodes": nodes_res, "edges": graph["edges"]}, ttl_seconds=int(GRAPH_CACHE_TTL))
         return graph
 
     def get_graph_stats(self, catalog_id: int) -> Dict[str, Any]:

@@ -211,6 +211,9 @@ class Settings:
     # Redis (app-level cache: concept extraction results keyed by content hash, and
     # short-TTL caching of read-heavy graph endpoints). Not used by Airflow itself.
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    # Whether page data (analytics, the concept graph) is also kept in Redis. "auto": only when Redis answers quickly (a backend
+    # hosted next to Redis); a laptop talking to a remote Redis is slower than the database, so there it stays off. "on"/"off" force it.
+    REDIS_PAGE_CACHE: str = os.getenv("REDIS_PAGE_CACHE", "auto").lower()
     REDIS_CACHE_TTL_SECONDS: int = int(os.getenv("REDIS_CACHE_TTL_SECONDS", "3600"))
 
     # Airflow REST API (LocalExecutor, running via Docker Compose - see infra/airflow/).

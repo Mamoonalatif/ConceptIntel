@@ -80,6 +80,7 @@ const updateStoredAccessToken = (accessToken: string) => {
 
 // Removes all stored tokens (used when the session can no longer be refreshed).
 const clearStoredAuth = () => {
+  try { localStorage.removeItem(PERSIST_KEY); } catch { /* storage unavailable */ }
   localStorage.removeItem('token');
   localStorage.removeItem('refresh_token');
   sessionStorage.removeItem('token');
@@ -187,6 +188,75 @@ const cacheKeyFor = (url: string, config?: any): string | null => {
 export const clearApiCache = () => {
   responseCache.clear();
   inFlight.clear();
+  try { localStorage.removeItem(PERSIST_KEY); } catch { /* storage unavailable */ }
+};
+
+// ── Persistent copy of the cache (survives reload, new tabs, and coming back later) ──
+// The in-memory cache above is lost on every reload, so each reload showed spinners while everything was fetched again.
+// A copy of recent GET answers is kept in localStorage, stamped with the server's change counter (lib/liveSync.ts reads it
+// from /sync/version: `boot:version`). On reload the page paints from that copy at once; the first counter check then proves
+// it is still current (same stamp: nothing was saved anywhere since) or throws it away (and reloads once, so nothing stale
+// stays on screen). Any write, logout or expired session also clears it.
+const PERSIST_KEY = 'ci:getcache:v1';
+const PERSIST_MAX_AGE_MS = 6 * 60 * 60_000;      // never trust a copy older than 6 hours
+const PERSIST_MAX_ENTRY_CHARS = 250_000;           // one answer
+const PERSIST_MAX_TOTAL_CHARS = 2_000_000;         // the whole copy (localStorage holds ~5 MB)
+const NEVER_PERSIST = ['/auth/', '/sync/', '/notifications', '/upload', '/download'];
+let syncStamp: string | null = null;               // the server's current `boot:version`, once known
+let persisted: { stamp: string; entries: Record<string, { at: number; status: number; data: any }> } | null = null;
+let servedFromPersisted = false;                   // did this page paint from the stored copy?
+let persistTimer: ReturnType<typeof setTimeout> | undefined;
+
+try {
+  const raw = localStorage.getItem(PERSIST_KEY);
+  if (raw) persisted = JSON.parse(raw);
+} catch { persisted = null; }
+
+const schedulePersist = () => {
+  if (!syncStamp) return;
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    try {
+      const entries: Record<string, { at: number; status: number; data: any }> = {};
+      let total = 0;
+      // newest first, so the budget keeps the pages you opened most recently
+      const rows = [...responseCache.entries()].sort((a, b) => b[1].at - a[1].at);
+      for (const [key, e] of rows) {
+        if (NEVER_PERSIST.some((p) => key.includes(p))) continue;
+        const text = JSON.stringify(e.response.data);
+        if (text === undefined || text.length > PERSIST_MAX_ENTRY_CHARS || total + text.length > PERSIST_MAX_TOTAL_CHARS) continue;
+        total += text.length;
+        entries[key] = { at: e.at, status: e.response.status, data: e.response.data };
+      }
+      localStorage.setItem(PERSIST_KEY, JSON.stringify({ stamp: syncStamp, entries }));
+    } catch { /* storage full or unavailable: the in-memory cache still works */ }
+  }, 800);
+};
+
+/** Called by liveSync with the server's `boot:version` each time it checks. */
+export const setSyncStamp = (stamp: string) => {
+  const first = syncStamp === null;
+  syncStamp = stamp;
+  if (!first) return;
+  if (persisted && persisted.stamp === stamp) {
+    // Nothing was saved anywhere since this copy was made: it is exactly what the server would answer.
+    const now = Date.now();
+    for (const [key, e] of Object.entries(persisted.entries)) {
+      if (now - e.at < PERSIST_MAX_AGE_MS && !responseCache.has(key)) {
+        responseCache.set(key, { at: now, response: { data: e.data, status: e.status, statusText: 'OK', headers: {}, config: {} } });
+      }
+    }
+  } else if (persisted) {
+    try { localStorage.removeItem(PERSIST_KEY); } catch { /* ignore */ }
+    // This page may already have painted from the old copy: show the fresh data by loading once more.
+    if (servedFromPersisted && !sessionStorage.getItem('ci:reloaded-for-sync')) {
+      sessionStorage.setItem('ci:reloaded-for-sync', '1');
+      window.location.reload();
+      return;
+    }
+  }
+  sessionStorage.removeItem('ci:reloaded-for-sync');
+  persisted = null;
 };
 
 // Keep the original axios methods; the wrappers below add caching / invalidation around them.
@@ -205,6 +275,14 @@ api.get = ((url: string, config?: any) => {
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
     return Promise.resolve(hit.response);
   }
+  // Right after a reload, before the first counter check, paint from the stored copy (verified a moment later).
+  if (persisted && syncStamp === null) {
+    const old = persisted.entries[key];
+    if (old && Date.now() - old.at < PERSIST_MAX_AGE_MS) {
+      servedFromPersisted = true;
+      return Promise.resolve({ data: old.data, status: old.status, statusText: 'OK', headers: {}, config: {} });
+    }
+  }
 
   const pending = inFlight.get(key);
   if (pending) return pending;
@@ -212,6 +290,7 @@ api.get = ((url: string, config?: any) => {
   const request = rawGet(url, config)
     .then((response: any) => {
       responseCache.set(key, { at: Date.now(), response });
+      schedulePersist();
       return response;
     })
     .finally(() => {

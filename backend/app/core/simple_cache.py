@@ -24,7 +24,18 @@ def get_or_compute(key: str, ttl_seconds: float, compute: Callable[[], Any]) -> 
     cached = _store.get(key)
     if cached and cached[0] > time.monotonic():
         return cached[1]
+    # Second tier (only when Redis is close enough to be quicker than recomputing): shared by every worker, survives restarts.
+    from app.core.cache import cache
+    shared = cache.get_json(f"sc:{key}") if cache.page_cache else None
+    if shared is not None:
+        _store[key] = (time.monotonic() + ttl_seconds, shared)
+        return shared
     value = compute()
     _store[key] = (time.monotonic() + ttl_seconds, value)
+    if cache.page_cache:
+        try:
+            cache.set_json(f"sc:{key}", value, ttl_seconds=max(1, int(ttl_seconds)))
+        except Exception:  # a value Redis cannot hold (not plain JSON) just stays in memory
+            pass
     return value
 
