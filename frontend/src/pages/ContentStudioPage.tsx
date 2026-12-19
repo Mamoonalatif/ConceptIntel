@@ -238,6 +238,7 @@ export const ContentStudioPage: React.FC = () => {
                   meet those questions through an exam, never as a browsable list with
                   answer keys. */}
               {([
+                ...(canAuthor ? [{ key: 'generate', label: 'Generate new material', icon: Sparkles }] as const : []),
                 { key: 'notes', label: 'Lecture notes', icon: NotebookPen },
                 { key: 'files', label: 'Lecture files', icon: FileText },
                 { key: 'study', label: 'Learn / Test / Match', icon: Brain },

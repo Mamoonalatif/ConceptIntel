@@ -19,10 +19,20 @@ export async function downloadAuthenticated(url: string, filename: string): Prom
 
 // Opens a protected file in a new browser tab (inline viewer, PDFs jump to `page`) instead of saving it.
 export async function openAuthenticated(url: string, page?: number | null): Promise<void> {
-  const token = localStorage.getItem('token') || sessionStorage.getItem('token');
-  const res = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-  if (!res.ok) throw new Error(`Open failed (${res.status})`);
-  const blob = await res.blob();
-  const typed = blob.type && blob.type !== 'application/octet-stream' ? blob : new Blob([blob], { type: 'application/pdf' });
-  window.open(URL.createObjectURL(typed) + (page ? `#page=${page}` : ''), '_blank', 'noopener');
+  // Open the tab first, while the click is still fresh, so the browser's popup blocker lets it through;
+  // the file is put into it once it has arrived.
+  const win = window.open('', '_blank');
+  if (win) win.document.write('<p style="font-family:sans-serif;padding:24px">Opening the file…</p>');
+  try {
+    const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+    const res = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) throw new Error(`Open failed (${res.status})`);
+    const blob = await res.blob();
+    const typed = blob.type && blob.type !== 'application/octet-stream' ? blob : new Blob([blob], { type: 'application/pdf' });
+    const target = URL.createObjectURL(typed) + (page ? `#page=${page}` : '');
+    if (win) win.location.href = target; else window.open(target, '_blank');
+  } catch (e) {
+    win?.close();
+    throw e;
+  }
 }

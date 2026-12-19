@@ -599,6 +599,16 @@ def assign_course_coordinator(
             detail="Grant this user Course Coordinator authority first (Manage Coordinator Authorities), then assign a subject.",
         )
 
+    # One coordinator per subject: refuse if somebody else already holds it (they must be unassigned first).
+    holder = db.query(User).join(CourseCoordinatorAssignment, CourseCoordinatorAssignment.user_id == User.id).filter(
+        CourseCoordinatorAssignment.catalog_id == catalog_entry.id, User.id != target_user.id
+    ).first()
+    if holder:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{catalog_entry.name} already has a Course Coordinator ({holder.full_name}). Remove them first.",
+        )
+
     # Replace this user's entire course-coordinator scope with just this subject,
     # so they always end up coordinating exactly one - same "drop all existing
     # assignment rows, then insert the new one" pattern as the legacy role-based

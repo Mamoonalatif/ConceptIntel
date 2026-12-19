@@ -59,6 +59,8 @@ class ChangeRequestOut(BaseModel):
     created_at: Optional[datetime] = None
     decided_at: Optional[datetime] = None
     can_decide: bool = False
+    # What the changed fields said before (for a pending request: right now; for a decided one: at the moment it was decided).
+    before: Dict[str, Any] = {}
 
 
 def can_manage_catalog(db: Session, user: User, catalog_id: Optional[int]) -> bool:
@@ -94,9 +96,21 @@ def _target_label(db: Session, kind: str, target_id: Optional[int]) -> str:
     return row.code if row else kind.upper()
 
 
+FIELDS = ("code", "title", "description")
+
+
+def _current(db: Session, kind: str, target_id: Optional[int], keys) -> Dict[str, Any]:
+    """The present values of the fields a request wants to change."""
+    model = {"clo": CLO, "plo": PLO, "ga": GraduateAttribute}[kind]
+    row = db.query(model).filter(model.id == target_id).first() if target_id else None
+    return {k: getattr(row, k, None) or "" for k in keys if k in FIELDS} if row else {}
+
+
 def _apply(db: Session, req: OutcomeChangeRequest, actor: User) -> None:
     """Write an approved change to Postgres, then mirror it into Neo4j (best effort, like every other outcome edit)."""
     p = json.loads(req.payload or "{}")
+    # Remember what it said before, so the history can show before and after once the row has changed.
+    req.payload = json.dumps({**p, "_before": _current(db, req.kind, req.target_id, p.keys())})
     try:
         if req.kind == "clo":
             if req.action == "create":
@@ -171,9 +185,13 @@ def _apply(db: Session, req: OutcomeChangeRequest, actor: User) -> None:
 
 def _to_out(db: Session, req: OutcomeChangeRequest, viewer: User) -> ChangeRequestOut:
     names = {u.id: u.full_name for u in db.query(User).filter(User.id.in_([i for i in (req.requested_by_id, req.decided_by_id) if i])).all()}
+    payload = json.loads(req.payload or "{}")
+    before = payload.pop("_before", None)
+    if before is None:
+        before = _current(db, req.kind, req.target_id, payload.keys()) if req.status == "pending" else {}
     return ChangeRequestOut(
-        id=req.id, kind=req.kind, action=req.action, target_id=req.target_id, catalog_id=req.catalog_id,
-        payload=json.loads(req.payload or "{}"), summary=req.summary, status=req.status,
+        id=req.id, kind=req.kind, action=req.action, target_id=req.target_id, catalog_id=req.catalog_id, before=before,
+        payload=payload, summary=req.summary, status=req.status,
         requested_by_id=req.requested_by_id, requested_by_name=names.get(req.requested_by_id, "Unknown"),
         decided_by_name=names.get(req.decided_by_id), decision_note=req.decision_note,
         created_at=req.created_at, decided_at=req.decided_at,

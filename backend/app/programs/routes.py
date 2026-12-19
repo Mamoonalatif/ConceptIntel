@@ -144,6 +144,15 @@ def assign_program_coordinator(
             detail="Grant this user Program Coordinator authority first (Manage Coordinator Authorities), then assign a program.",
         )
 
+    holder = db.query(User).join(ProgramCoordinatorAssignment, ProgramCoordinatorAssignment.user_id == User.id).filter(
+        ProgramCoordinatorAssignment.program_id == program.id, User.id != target_user.id
+    ).first()
+    if holder:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{program.name} already has a Program Coordinator ({holder.full_name}). Remove them first.",
+        )
+
     existing = db.query(ProgramCoordinatorAssignment).filter(
         ProgramCoordinatorAssignment.user_id == target_user.id,
         ProgramCoordinatorAssignment.program_id == program.id,

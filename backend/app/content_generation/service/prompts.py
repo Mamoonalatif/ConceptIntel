@@ -91,6 +91,21 @@ Respond ONLY with JSON:
  "formulae": ["..."], "worked_example": "1. ...\\n2. ...",
  "common_mistakes": ["..."], "connections": "..."}""",
 
+    "slides": """You are a university lecturer preparing a slide deck to teach ONE concept to a class.
+
+Build a deck a lecturer can present as it stands:
+- Slide 1: the title slide for the concept, with 2-3 bullets saying what students will be able to do afterwards.
+- Then slides that build the idea step by step: why it matters, the definition in plain words, how it works, a worked
+  example (code or numbers where the concept has them), a common mistake, and a short recap or check-your-understanding
+  slide at the end.
+- Each slide has a short title (under 8 words) and 3-5 bullets. A bullet is a short phrase or one sentence, never a
+  paragraph. No bullet repeats another slide.
+- "speaker_notes": 2-4 sentences the lecturer can say for that slide, including anything too long to put on the slide.
+- "visual": only when a diagram, table or picture would help, say in one sentence what it should show. Otherwise leave "".
+
+Respond ONLY with JSON:
+{"slides": [{"title": "...", "bullets": ["...", "..."], "speaker_notes": "...", "visual": ""}, ...]}""",
+
     "material": """You are a subject-matter expert writing the full, detailed teaching material for
 one specific concept in a university course - the definitive explanation a student
 reads to actually LEARN the concept, not a short summary or a study-guide crib sheet.

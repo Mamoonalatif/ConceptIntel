@@ -19,6 +19,7 @@ out. Every failure path ends with the job marked Failed, the reason stored, and 
 notification sent.
 """
 import json
+from app.rubric_templates import service as rubric_service
 import logging
 from datetime import datetime
 from typing import Any, Dict, Optional
@@ -215,10 +216,22 @@ def run_generation_job(job_id: int) -> None:
                     concept_name, description, clos=clos, criteria_count=req.get("criteria_count"), **shared
                 )
                 title = f"Assignment: {subject}"
+            elif content_type == "slides":
+                _set_stage(db, job, "Building the slides")
+                result = generation_service.generate_slides(
+                    concept_name, description, int(req.get("slide_count") or 8), clo=target_clo, **shared
+                )
+                title = f"Slides: {subject}"
             else:
                 _set_stage(db, job, "Writing the study guide")
                 result = generation_service.generate_study_guide(concept_name, description, clo=target_clo, **shared)
                 title = f"Study Guide: {subject}"
+            if content_type in ("assignment", "quiz"):
+                _set_stage(db, job, "Applying the rubric")
+                result = rubric_service.apply(
+                    db, job.teacher_id, content_type, req.get("rubric_template_id"), result, concept_name,
+                    target_clo["code"] if target_clo else None,
+                )
         except RuntimeError as e:
             _fail(db, job, str(e))
             return

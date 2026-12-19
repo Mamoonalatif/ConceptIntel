@@ -5,7 +5,7 @@ import { ThemeToggle } from './ThemeToggle';
 import { NotificationBell } from './NotificationBell';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { KeyRound, LogOut, Menu, X, CalendarDays, Sparkles, Settings, Bell, User, ChevronDown, BarChart3, Wand2, BookOpen, Network, LibraryBig, type LucideIcon } from 'lucide-react';
+import { KeyRound, LogOut, Menu, X, CalendarDays, Sparkles, Settings, Bell, User, ChevronDown, BarChart3, Wand2, BookOpen, Network, LibraryBig, ClipboardCheck, type LucideIcon } from 'lucide-react';
 import { courseService, enrollmentService } from '../services/api';
 import { Avatar } from './Avatar';
 import { FoxMark } from '../components/FoxMark';
@@ -84,6 +84,7 @@ export const AppShell: React.FC<AppShellProps> = ({ roleLabel, navItems, childre
   // `active` is derived from the current URL so the right row is highlighted.
   const globalNavItems: NavItem[] = [
     { key: 'calendar', label: 'Calendar', icon: CalendarDays, active: location.pathname === '/calendar', onClick: () => navigate('/calendar') },
+    ...(user?.role === 'teacher' ? [{ key: 'rubrics', label: 'Rubric Templates', icon: ClipboardCheck, active: location.pathname === '/rubric-templates', onClick: () => navigate('/rubric-templates') }] : []),
     { key: 'analytics', label: 'Analytics', icon: BarChart3, active: location.pathname === '/analytics', onClick: () => navigate('/analytics') },
     { key: 'assistant', label: 'AI Assistant', icon: Sparkles, active: location.pathname === '/assistant', onClick: () => navigate('/assistant') },
     { key: 'settings', label: 'Settings', icon: Settings, active: location.pathname === '/settings', onClick: () => navigate('/settings') },

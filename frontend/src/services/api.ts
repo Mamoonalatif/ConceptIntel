@@ -21,3 +21,4 @@ export * from './study';
 export * from './adaptive';
 export * from './analytics';
 export * from './curriculum';
+export * from './rubricTemplates';

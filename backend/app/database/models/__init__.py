@@ -45,6 +45,7 @@ from app.database.models.assignments import (
     Rubric,
     RubricCriterion,
     RubricLevel,
+    RubricTemplate,
 )
 from app.database.models.notifications import (
     Notification,

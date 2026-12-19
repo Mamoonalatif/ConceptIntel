@@ -4,6 +4,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { OutcomeChangeInbox } from '../components/OutcomeChangeInbox';
 import { courseCoordinatorService, courseService, graphService } from '../services/api';
 import type { GraphRevision, GraphEditProposal } from '../services/api';
 import { AppShell, type NavItem } from '../components/AppShell';
@@ -281,6 +282,8 @@ const CourseCoordinatorDashboard: React.FC = () => {
             <span>{error}</span>
           </div>
         )}
+
+        <OutcomeChangeInbox />
 
         <div>
           <h3 className="text-base font-bold text-text-primary mb-4 flex items-center gap-2">

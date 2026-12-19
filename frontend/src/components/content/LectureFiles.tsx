@@ -1,9 +1,9 @@
 // LectureFiles: uploaded lecture slides/notes inside Content Studio. Teachers choose per file
 // whether students can see it (same switch as Files & search); students see only shared files.
 import React, { useEffect, useState } from 'react';
-import { FileText, Download, Eye, EyeOff, RefreshCw } from 'lucide-react';
+import { FileText, Download, ExternalLink, Eye, EyeOff, RefreshCw } from 'lucide-react';
 import { uploadService, API_URL } from '../../services/api';
-import { downloadAuthenticated } from '../../lib/download';
+import { downloadAuthenticated, openAuthenticated } from '../../lib/download';
 import { apiErrorMessage } from '../../lib/apiError';
 
 interface FileRow {
@@ -60,6 +60,12 @@ export const LectureFiles: React.FC<{ courseId: number; canManage: boolean }> = 
             <li key={f.id} className="flex items-center gap-3 py-3">
               <FileText className="w-4 h-4 text-text-muted shrink-0" />
               <span className="flex-1 truncate text-sm font-medium text-text-primary" title={f.filename}>{f.filename}</span>
+              <button
+                onClick={() => openAuthenticated(`${API_URL}/files/${f.id}`).catch((e) => setError(apiErrorMessage(e, 'Could not open this file.')))}
+                className="p-1.5 border border-border rounded-lg text-text-muted hover:text-primary" title="Open in a new window"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+              </button>
               <button
                 onClick={() => downloadAuthenticated(`${API_URL}/files/${f.id}`, f.filename).catch((e) => setError(apiErrorMessage(e, 'Download failed.')))}
                 className="p-1.5 border border-border rounded-lg text-text-muted hover:text-primary" title="Download"

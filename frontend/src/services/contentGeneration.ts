@@ -6,7 +6,7 @@ export interface GeneratedContentItem {
   course_id: number;
   concept_node_id: string;
   concept_name: string;
-  content_type: 'flashcard' | 'mcq' | 'quiz' | 'study_guide' | 'assignment';
+  content_type: 'flashcard' | 'mcq' | 'quiz' | 'study_guide' | 'assignment' | 'slides';
   title: string;
   payload: any; // shape depends on content_type - see backend GeneratedContent docstring
   difficulty: 'Easy' | 'Medium' | 'Hard';
@@ -123,6 +123,10 @@ export interface GenerateContentPayload {
   clo_id?: number | null;
   /** Assignment only: how many rubric criteria to draft. Omitted lets the model decide. */
   criteria_count?: number | null;
+  /** Slides only: how many slides. */
+  slide_count?: number;
+  /** Assignment and quiz: which rubric template to apply. Omitted uses the teacher's default. */
+  rubric_template_id?: number | null;
 }
 
 // Content Generation (flashcards/MCQs/quizzes/study guides from concept-graph concepts)
@@ -167,6 +171,9 @@ export const contentGenerationService = {
     return res.data;
   },
   // URL of the formal Word (.docx) handout + rubric for an assignment draft.
+  // URL of the .pptx download for a slide deck.
+  slidesPptxUrl: (courseId: number, contentId: number) =>
+    `${API_URL}/courses/${courseId}/content/${contentId}/export-pptx`,
   assignmentDocxUrl: (courseId: number, contentId: number) =>
     `${API_URL}/courses/${courseId}/content/${contentId}/assignment-docx`,
   listJobs: async (courseId: number, activeOnly = false): Promise<GenerationJob[]> => {

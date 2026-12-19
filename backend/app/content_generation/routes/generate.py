@@ -5,6 +5,7 @@ Endpoints:
   POST /courses/{course_id}/content/generate-async  - queue a background generation job (202)
 """
 import json
+from app.rubric_templates import service as rubric_service
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -142,11 +143,20 @@ def generate_content(
                 concept_name, description, clos=clos, criteria_count=payload.criteria_count, **shared
             )
             title = f"Assignment: {subject}"
+        elif payload.content_type == "slides":
+            result = generation_service.generate_slides(
+                concept_name, description, payload.slide_count, clo=target_clo, **shared
+            )
+            title = f"Slides: {subject}"
         else:  # study_guide
             result = generation_service.generate_study_guide(
                 concept_name, description, clo=target_clo, **shared
             )
             title = f"Study Guide: {subject}"
+        result = rubric_service.apply(
+            db, current_teacher.id, payload.content_type, payload.rubric_template_id, result, concept_name,
+            target_clo["code"] if target_clo else None,
+        )
     except RuntimeError as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 

@@ -272,6 +272,9 @@ const KnowledgeGraphInner: React.FC = () => {
       if (force) clearApiCache();
       setLoading(true);
       setError('');
+      // The graph does not depend on the course details, so ask for both at once.
+      const graphPromise = graphService.getGraph(idNum);
+      graphPromise.catch(() => {});
       const courseData = await courseService.getDetails(idNum);
       setCourseName(courseData.name);
       setCatalogId(courseData.catalog_id ?? null);
@@ -285,7 +288,7 @@ const KnowledgeGraphInner: React.FC = () => {
           })
           .catch(() => setConceptCloMap({}));
       }
-      const data = await graphService.getGraph(idNum);
+      const data = await graphPromise;
       setConcepts(data.nodes);
 
       const flowNodes: Node[] = data.nodes.map((concept: any) => {
@@ -394,7 +397,7 @@ const KnowledgeGraphInner: React.FC = () => {
   useEffect(() => {
     if (graphView !== 'outcomes' || !catalogId) return;
     let cancelled = false;
-    setLoadingOutcomes(true);
+    if (outcomeTick === 0) setLoadingOutcomes(true); // a refresh after an edit updates in place, no spinner
     outcomesService.getOutcomesGraph(catalogId).then((data) => {
       if (cancelled) return;
       // Skill-tree layout, top to bottom: Graduate attribute -> PLO -> CLO -> the concepts that CLO covers.

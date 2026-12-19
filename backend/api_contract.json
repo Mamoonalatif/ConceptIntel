@@ -1360,6 +1360,11 @@
       "title": "Action",
       "type": "string"
      },
+     "before": {
+      "default": {},
+      "title": "Before",
+      "type": "object"
+     },
      "can_decide": {
       "default": false,
       "title": "Can Decide",
@@ -3053,6 +3058,43 @@
     "title": "CreatedAssignmentOut",
     "type": "object"
    },
+   "CriterionIn": {
+    "properties": {
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "levels": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/LevelIn"
+      },
+      "title": "Levels",
+      "type": "array"
+     },
+     "max_points": {
+      "title": "Max Points",
+      "type": "number"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "title",
+     "max_points"
+    ],
+    "title": "CriterionIn",
+    "type": "object"
+   },
    "DecisionIn": {
     "properties": {
      "approve": {
@@ -4103,6 +4145,22 @@
       },
       "title": "Question Styles",
       "type": "array"
+     },
+     "rubric_template_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rubric Template Id"
+     },
+     "slide_count": {
+      "default": 8,
+      "title": "Slide Count",
+      "type": "integer"
      },
      "source_text": {
       "anyOf": [
@@ -5461,6 +5519,35 @@
      "approve"
     ],
     "title": "LectureNoteReview",
+    "type": "object"
+   },
+   "LevelIn": {
+    "properties": {
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "points": {
+      "title": "Points",
+      "type": "number"
+     }
+    },
+    "required": [
+     "label",
+     "points"
+    ],
+    "title": "LevelIn",
     "type": "object"
    },
    "ManualGradeUpdate": {
@@ -9012,6 +9099,42 @@
      "action"
     ],
     "title": "TeacherReviewRequest",
+    "type": "object"
+   },
+   "TemplateIn": {
+    "properties": {
+     "applies_to": {
+      "default": "both",
+      "title": "Applies To",
+      "type": "string"
+     },
+     "criteria": {
+      "items": {
+       "$ref": "#/components/schemas/CriterionIn"
+      },
+      "title": "Criteria",
+      "type": "array"
+     },
+     "default_for_assignment": {
+      "default": false,
+      "title": "Default For Assignment",
+      "type": "boolean"
+     },
+     "default_for_quiz": {
+      "default": false,
+      "title": "Default For Quiz",
+      "type": "boolean"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "criteria"
+    ],
+    "title": "TemplateIn",
     "type": "object"
    },
    "TestOut": {
@@ -16200,6 +16323,61 @@
      }
     ],
     "summary": "Create Assignment From Content",
+    "tags": [
+     "Content Generation"
+    ]
+   }
+  },
+  "/api/courses/{course_id}/content/{content_id}/export-pptx": {
+   "get": {
+    "description": "Downloads a generated slide deck as a .pptx (same access rules as reading the item).",
+    "operationId": "export_slides_pptx_api_courses__course_id__content__content_id__export_pptx_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "content_id",
+      "required": true,
+      "schema": {
+       "title": "Content Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Export Slides Pptx",
     "tags": [
      "Content Generation"
     ]
@@ -23637,6 +23815,172 @@
     ]
    }
   },
+  "/api/rubric-templates": {
+   "get": {
+    "description": "The platform's standard rubrics first, then this teacher's own.",
+    "operationId": "list_templates_api_rubric_templates_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "type": "object"
+         },
+         "title": "Response List Templates Api Rubric Templates Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "List Templates",
+    "tags": [
+     "Rubric templates"
+    ]
+   },
+   "post": {
+    "operationId": "create_template_api_rubric_templates_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TemplateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Create Template",
+    "tags": [
+     "Rubric templates"
+    ]
+   }
+  },
+  "/api/rubric-templates/{template_id}": {
+   "delete": {
+    "operationId": "delete_template_api_rubric_templates__template_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "template_id",
+      "required": true,
+      "schema": {
+       "title": "Template Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Delete Template",
+    "tags": [
+     "Rubric templates"
+    ]
+   },
+   "put": {
+    "operationId": "update_template_api_rubric_templates__template_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "template_id",
+      "required": true,
+      "schema": {
+       "title": "Template Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TemplateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Update Template",
+    "tags": [
+     "Rubric templates"
+    ]
+   }
+  },
   "/api/schedule/course/{course_id}": {
    "get": {
     "description": "The course's schedule - visible to any course member, including students.",
@@ -23905,6 +24249,28 @@
     "summary": "Get My Todo",
     "tags": [
      "Student To-Do"
+    ]
+   }
+  },
+  "/api/sync/version": {
+   "get": {
+    "operationId": "get_version_api_sync_version_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "title": "Response Get Version Api Sync Version Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Version",
+    "tags": [
+     "Sync"
     ]
    }
   },

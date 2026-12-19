@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from app.config import settings
 from app.content_processing.generation_service import openrouter_payment_error_message, _reasoning_extra_body
-from app.content_generation.schemas import FlashcardOut, MCQOut, StudyGuideOut, AssignmentDraftOut
+from app.content_generation.schemas import FlashcardOut, MCQOut, StudyGuideOut, AssignmentDraftOut, SlideOut
 from app.content_generation.service.composition import (
     _compose_system_prompt, _compose_user_content, _target_clo_instruction, _clo_block,
 )
@@ -88,6 +88,33 @@ def generate_mcq(
     )
     questions = _call_and_validate(system_prompt, user_content, "questions", MCQOut)
     return {"questions": questions}
+
+
+@trace_ai_call("content-generation-slides")
+def generate_slides(
+    concept_name: str,
+    concept_description: str,
+    count: int = 8,
+    difficulty: str = "Medium",
+    rag_context: str = "",
+    parent_concept: Optional[str] = None,
+    parent_description: str = "",
+    combine_with_parent: bool = False,
+    course_outline: str = "",
+    language: str = "English",
+    source_text: str = "",
+    clo: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Generates a lecture slide deck for one concept; every slide is validated against SlideOut."""
+    system_prompt = _compose_system_prompt("slides", difficulty, bool(rag_context), bool(course_outline), language, bool(source_text))
+    system_prompt += _target_clo_instruction(clo)
+    user_content = _compose_user_content(
+        concept_name, concept_description,
+        f"Make a deck of {count} slides covering the above.",
+        source_text or rag_context, parent_concept, parent_description, combine_with_parent, course_outline,
+    )
+    slides = _call_and_validate(system_prompt, user_content, "slides", SlideOut, max_tokens=6000)
+    return {"slides": slides}
 
 
 @trace_ai_call("content-generation-study-guide")

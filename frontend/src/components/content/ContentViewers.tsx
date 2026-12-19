@@ -914,6 +914,69 @@ const AssignmentDraftView: React.FC<{
   );
 };
 
+/** The detailed rubric stored with a quiz: each criterion with what Excellent / Good / Fair / Poor looks like. */
+export const RubricGrid: React.FC<{ rubric?: { name?: string; criteria?: Array<{ title: string; description?: string; max_points: number; levels?: Array<{ label: string; points: number; description?: string }> }> } }> = ({ rubric }) => {
+  if (!rubric?.criteria?.length) return null;
+  const total = rubric.criteria.reduce((a, c) => a + (c.max_points || 0), 0);
+  return (
+    <div className="mt-5">
+      <h4 className="text-sm font-bold text-text-primary mb-1">Marking rubric <span className="text-text-muted font-normal">({total} points{rubric.name ? ` - ${rubric.name}` : ''})</span></h4>
+      <div className="overflow-x-auto border border-border rounded-xl">
+        <table className="w-full text-xs">
+          <thead className="bg-background text-text-secondary">
+            <tr><th className="text-left p-2 w-1/5">Criterion</th>{(rubric.criteria[0].levels || []).map((l) => <th key={l.label} className="text-left p-2">{l.label}</th>)}</tr>
+          </thead>
+          <tbody>
+            {rubric.criteria.map((c, i) => (
+              <tr key={i} className="border-t border-border align-top">
+                <td className="p-2"><p className="font-semibold text-text-primary">{c.title} <span className="font-normal text-text-muted">({c.max_points})</span></p>{c.description && <p className="text-text-muted mt-0.5">{c.description}</p>}</td>
+                {(c.levels || []).map((l) => <td key={l.label} className="p-2 text-text-secondary"><span className="font-semibold text-text-primary">{l.points} pts</span><br />{l.description}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+interface Slide { title: string; bullets: string[]; speaker_notes?: string; visual?: string }
+
+/** A generated lecture deck: slide-by-slide preview with speaker notes, and a PowerPoint download. */
+export const SlidesViewer: React.FC<{ item: GeneratedContentItem; courseId: number }> = ({ item, courseId }) => {
+  const slides = (item.payload?.slides || []) as Slide[];
+  const [i, setI] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const s = slides[Math.min(i, Math.max(0, slides.length - 1))];
+  if (!s) return <p className="text-sm text-text-muted">This deck has no slides.</p>;
+  const download = async () => {
+    setBusy(true); setErr('');
+    try {
+      await downloadAuthenticated(contentGenerationService.slidesPptxUrl(courseId, item.id), `${(item.title || 'Slides').replace(/[^\w \-]/g, '_')}.pptx`);
+    } catch (e) { setErr(apiErrorMessage(e, 'Could not download the slides.')); } finally { setBusy(false); }
+  };
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <span className="text-xs text-text-muted">Slide {i + 1} of {slides.length}</span>
+        <button onClick={download} disabled={busy} className="btn-secondary text-xs inline-flex items-center gap-1.5"><Download size={13} />{busy ? 'Preparing…' : 'Download .pptx'}</button>
+      </div>
+      {err && <p className="text-xs text-red-500">{err}</p>}
+      <div className="bg-white dark:bg-slate-900 border border-border rounded-xl p-8 min-h-[260px] shadow-sm">
+        <h3 className="text-xl font-bold text-text-primary mb-4">{s.title}</h3>
+        <ul className="list-disc pl-6 space-y-2 text-sm text-text-primary">{s.bullets.map((b, k) => <li key={k}>{b}</li>)}</ul>
+        {s.visual && <p className="mt-4 text-xs italic text-text-muted">Suggested visual: {s.visual}</p>}
+      </div>
+      {s.speaker_notes && <div className="bg-background border border-border rounded-xl p-3"><p className="text-[11px] font-semibold text-text-secondary mb-1">Speaker notes</p><p className="text-xs text-text-secondary">{s.speaker_notes}</p></div>}
+      <div className="flex justify-between">
+        <button onClick={() => setI(Math.max(0, i - 1))} disabled={i === 0} className="btn-secondary text-xs inline-flex items-center gap-1"><ChevronLeft size={13} />Previous</button>
+        <button onClick={() => setI(Math.min(slides.length - 1, i + 1))} disabled={i >= slides.length - 1} className="btn-secondary text-xs inline-flex items-center gap-1">Next<ChevronRight size={13} /></button>
+      </div>
+    </div>
+  );
+};
+
 /** Dispatches to the right renderer for a content item. */
 export const ContentBody: React.FC<{
   item: GeneratedContentItem; courseId: number; isTeacher: boolean;
@@ -929,11 +992,14 @@ export const ContentBody: React.FC<{
   if (item.content_type === 'study_guide') {
     return <StudyGuideViewer guide={item.payload as StudyGuide} />;
   }
+  if (item.content_type === 'slides') {
+    return <SlidesViewer item={item} courseId={courseId} />;
+  }
   if (item.content_type === 'assignment') {
     return <AssignmentDraftView item={item} courseId={courseId} isTeacher={isTeacher} />;
   }
   // Teachers see the key rather than "taking" their own quiz.
   return isTeacher
-    ? <AnswerKeyView questions={(item.payload?.questions || []) as MCQ[]} />
+    ? <><AnswerKeyView questions={(item.payload?.questions || []) as MCQ[]} /><RubricGrid rubric={item.payload?.rubric} /></>
     : <QuizPlayer item={item} courseId={courseId} />;
 };

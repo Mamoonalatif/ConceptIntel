@@ -4,6 +4,8 @@
 // admin APIs; most updates are applied optimistically to local state for instant feedback.
 import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { OutcomeChangeInbox } from '../components/OutcomeChangeInbox';
+import { useLiveData } from '../lib/liveSync';
 import { adminService, programService, programCoordinatorService } from '../services/api';
 import { apiErrorMessage } from '../lib/apiError';
 import { AppShell, type NavItem } from '../components/AppShell';
@@ -15,7 +17,7 @@ import {
 import { EmptyStateIllustration } from '../components/illustrations';
 
 // Which sidebar section is currently displayed.
-type AdminSection = 'users' | 'create-teacher' | 'staff-roles' | 'programs' | 'requests' | 'logs';
+type AdminSection = 'users' | 'create-teacher' | 'staff-roles' | 'programs' | 'requests' | 'outcomes' | 'logs';
 
 // A pending/approved/rejected request from someone asking for teacher access.
 interface TeacherRequest {
@@ -239,6 +241,9 @@ const AdminDashboard: React.FC = () => {
       if (!silent) setLoading(false);
     }
   };
+
+  // Anything saved elsewhere (another admin, a coordinator, a teacher request) shows up here within seconds.
+  useLiveData(() => { fetchUsers(true); fetchStaff(true); fetchPrograms(true); fetchRequests(true); });
 
   // Load the main lists on mount and again when the role filter or tab changes.
   useEffect(() => {
@@ -652,6 +657,7 @@ const AdminDashboard: React.FC = () => {
         </span>
       ) : undefined,
     },
+    { key: 'outcomes', label: 'Outcome Change Requests', icon: ClipboardList, active: activeSection === 'outcomes', onClick: () => setActiveSection('outcomes') },
     { key: 'logs', label: 'Activity Logs', icon: Download, active: activeSection === 'logs', onClick: () => setActiveSection('logs') },
     { key: 'model-comparison', label: 'Model Comparison', icon: FlaskConical, onClick: () => navigate('/admin/model-comparison') },
   ];
@@ -866,6 +872,8 @@ const AdminDashboard: React.FC = () => {
         )}
 
         {/* ── ACTIVITY LOGS ── */}
+        {activeSection === 'outcomes' && <OutcomeChangeInbox alwaysShow />}
+
         {activeSection === 'logs' && (
         <div>
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
@@ -1099,9 +1107,14 @@ const AdminDashboard: React.FC = () => {
                             onChange={(e) => handleProgramDropdownChange(member.id, e.target.value)}
                           >
                             <option value="">None</option>
-                            {programs.map((p) => (
-                              <option key={p.id} value={p.id}>{p.name}</option>
-                            ))}
+                            {programs.map((p) => {
+                              const holder = staff.find((o) => o.id !== member.id && (coordinatorPrograms[o.id] || []).some((x) => x.id === p.id));
+                              return (
+                                <option key={p.id} value={p.id} disabled={!!holder}>
+                                  {p.name}{holder ? ` (already: ${holder.full_name})` : ''}
+                                </option>
+                              );
+                            })}
                           </select>
                         </div>
                         <div className="flex flex-col gap-0.5">
@@ -1114,9 +1127,14 @@ const AdminDashboard: React.FC = () => {
                             onChange={(e) => handleCourseDropdownChange(member.id, e.target.value)}
                           >
                             <option value="">None</option>
-                            {catalogOptions.map((c) => (
-                              <option key={c.id} value={c.id}>{c.name}{c.code ? ` (${c.code})` : ''}</option>
-                            ))}
+                            {catalogOptions.map((c) => {
+                              const holder = staff.find((o) => o.id !== member.id && coordinatorCourse[o.id]?.id === c.id);
+                              return (
+                                <option key={c.id} value={c.id} disabled={!!holder}>
+                                  {c.name}{c.code ? ` (${c.code})` : ''}{holder ? ` (already: ${holder.full_name})` : ''}
+                                </option>
+                              );
+                            })}
                           </select>
                         </div>
                       </>

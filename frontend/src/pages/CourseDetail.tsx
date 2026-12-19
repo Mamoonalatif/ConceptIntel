@@ -26,10 +26,10 @@ import { COURSE_THEME_PALETTE, getCourseBannerClass } from '../lib/courseTheme';
 import { getPrimaryNavItems } from '../lib/roleNav';
 import { AppShell, type NavItem } from '../components/AppShell';
 import { apiErrorMessage } from '../lib/apiError';
-import { downloadAuthenticated } from '../lib/download';
+import { downloadAuthenticated, openAuthenticated } from '../lib/download';
 import {
   BookOpen, Upload, FileText, Trash2, RefreshCw,
-  Users, CheckCircle2, AlertTriangle, Play, Network, Copy, Download,
+  Users, CheckCircle2, AlertTriangle, Play, Network, Copy, Download, ExternalLink,
   TrendingUp, Clock, Search, Sparkles, X, ThumbsUp, ThumbsDown, Link as LinkIcon,
   MessageSquare, ClipboardList, Trophy, CalendarDays, type LucideIcon
 } from 'lucide-react';
@@ -923,6 +923,14 @@ const CourseDetail: React.FC = () => {
                             )}
                           </td>
                           <td className="py-3.5 px-3 text-right space-x-1">
+                            <button
+                              type="button"
+                              onClick={() => openAuthenticated(`${API_URL}/files/${file.id}`).catch((err) => setError(apiErrorMessage(err, 'Could not open this file.')))}
+                              className="inline-flex p-1.5 bg-background hover:bg-primary-muted border border-border text-text-muted hover:text-primary rounded-lg transition-all"
+                              title="Open in a new window"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </button>
                             <button
                               type="button"
                               onClick={async () => {

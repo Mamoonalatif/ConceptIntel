@@ -181,3 +181,20 @@ class RubricLevel(Base):
     order_index = Column(Integer, nullable=False, default=0)
 
     criterion = relationship("RubricCriterion", back_populates="levels")
+
+
+class RubricTemplate(Base):
+    """A teacher's reusable rubric: a named list of detailed criteria (each with performance levels) that is applied to the
+    assignments and quizzes they generate. criteria_json holds [{title, description, max_points, levels: [{label, points,
+    description}]}]. A template flagged as default for a kind is used when the teacher does not pick one."""
+    __tablename__ = "rubric_templates"
+
+    id = Column(Integer, primary_key=True, index=True)
+    teacher_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    name = Column(String, nullable=False)
+    applies_to = Column(String, nullable=False, default="both")  # assignment | quiz | both
+    criteria_json = Column(Text, nullable=False, default="[]")
+    default_for_assignment = Column(Boolean, nullable=False, default=False)
+    default_for_quiz = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())

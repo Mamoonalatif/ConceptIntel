@@ -55,7 +55,7 @@ from app.content_generation.service.composition import (  # noqa: F401
 )
 from app.content_generation.service.helpers import _client_or_raise, _call_and_validate  # noqa: F401
 from app.content_generation.service.generators import (  # noqa: F401
-    generate_flashcards, generate_mcq, generate_study_guide, generate_assignment,
+    generate_flashcards, generate_mcq, generate_study_guide, generate_assignment, generate_slides,
     refine_assignment_draft,
 )
 from app.content_generation.service.material import (  # noqa: F401

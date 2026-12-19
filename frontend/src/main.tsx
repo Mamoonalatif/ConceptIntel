@@ -9,6 +9,9 @@ import { ThemeProvider } from './contexts/ThemeContext'
 // base node/edge styles - same-specificity rules are resolved by import order.
 import 'reactflow/dist/style.css'
 import './index.css'
+import { startLiveSync } from './lib/liveSync'
+
+startLiveSync() // every open tab re-reads its data within seconds of anyone saving a change
 
 // Empty string is a valid (inert) clientId for GoogleOAuthProvider - the Google button
 // disables itself gracefully when it isn't set, rather than throwing at startup.

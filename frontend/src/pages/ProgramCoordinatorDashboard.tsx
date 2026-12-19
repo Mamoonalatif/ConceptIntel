@@ -4,6 +4,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { OutcomeChangeInbox } from '../components/OutcomeChangeInbox';
 import { programCoordinatorService, courseService, adminService } from '../services/api';
 import { apiErrorMessage } from '../lib/apiError';
 import type { CourseCoordinatorEntry } from '../services/api';
@@ -306,6 +307,8 @@ const ProgramCoordinatorDashboard: React.FC = () => {
             <span>{error}</span>
           </div>
         )}
+
+        <OutcomeChangeInbox />
 
         {activeSection === 'catalog' && (
         <>

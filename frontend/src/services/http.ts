@@ -160,7 +160,9 @@ api.interceptors.response.use(
 //     the alternative (per-URL invalidation) is where cache bugs actually live.
 //   - The window is short, so nothing can be more than TTL out of date anyway.
 //   - The cache is in memory only: a hard refresh always re-fetches.
-const CACHE_TTL_MS = 45_000;
+// Long on purpose: any write empties the cache, and the live-sync poll (lib/liveSync.ts) empties it whenever anyone else
+// changes something, so a longer window is safe and makes going back to a page instant.
+const CACHE_TTL_MS = 10 * 60_000;
 
 // One cached GET response and when it was stored.
 interface CacheEntry { at: number; response: any }

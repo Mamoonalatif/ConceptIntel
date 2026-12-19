@@ -5,9 +5,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Sparkles, RefreshCw, Layers, ListChecks, BookOpen, Check, X, Search,
   ChevronDown, ChevronUp, Trash2, XCircle, CornerLeftUp, GitMerge,
-  ShieldCheck, ShieldAlert, History, FileText, Upload, ClipboardCheck,
+  ShieldCheck, ShieldAlert, History, FileText, Upload, ClipboardCheck, Presentation,
 } from 'lucide-react';
-import { contentGenerationService, outcomesService } from '../services/api';
+import { contentGenerationService, outcomesService, rubricTemplateService } from '../services/api';
+import type { RubricTemplate } from '../services/api';
 import type { GeneratedContentItem, GeneratableConcept, GenerationJob, QuestionStyle, CLO, PLO } from '../services/api';
 import { EmptyStateIllustration } from './illustrations';
 import { GenerationProgressModal } from './content/GenerationProgressModal';
@@ -43,6 +44,7 @@ const TYPE_META: Record<string, TypeMeta> = {
   quiz: { label: 'Quiz', icon: ListChecks, blurb: 'Scored, feeds concept mastery' },
   study_guide: { label: 'Study Guide', icon: BookOpen, blurb: 'Summary plus key points' },
   assignment: { label: 'Assignment', icon: ClipboardCheck, blurb: 'Brief + grading rubric together' },
+  slides: { label: 'Slides', icon: Presentation, blurb: 'Lecture deck with speaker notes' },
 };
 
 // Difficulty levels offered for generated material (and for filtering concepts).
@@ -94,6 +96,13 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
   // Assignment only: how many rubric criteria to draft. null lets the model decide
   // (its own "3-6" default judgement call).
   const [criteriaCount, setCriteriaCount] = useState<number | null>(null);
+  const [slideCount, setSlideCount] = useState(8);
+  // The teacher's rubric templates; '' means "use my default" (else the standard detailed rubric).
+  const [rubricTemplates, setRubricTemplates] = useState<RubricTemplate[]>([]);
+  const [rubricTemplateId, setRubricTemplateId] = useState('');
+  useEffect(() => {
+    if (isTeacher) rubricTemplateService.list().then(setRubricTemplates).catch(() => setRubricTemplates([]));
+  }, [isTeacher]);
   // Learner-facing language. Free text rather than a fixed list so a language course
   // can generate in anything the model writes; the presets are just shortcuts.
   const [language, setLanguage] = useState('English');
@@ -101,6 +110,10 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
   // from the course catalog's CLO list, empty string means "no link".
   const [clos, setClos] = useState<CLO[]>([]);
   const [selectedCloId, setSelectedCloId] = useState('');
+  // Which CLOs the knowledge graph already ties to each concept (concept id -> CLO ids), so choosing a concept can
+  // pre-fill the CLO below. The teacher can still change it, or pick one when the concept has none.
+  const [conceptClos, setConceptClos] = useState<Record<string, number[]>>({});
+  const [cloAutoFilled, setCloAutoFilled] = useState(false);
   // Every PLO, just to resolve a selected CLO's plo_ids into codes for the badge
   // row below the dropdown - the CLO -> PLO link itself lives on the CLO row.
   const [plos, setPlos] = useState<PLO[]>([]);
@@ -109,6 +122,11 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
   useEffect(() => {
     if (!catalogId) { setClos([]); return; }
     outcomesService.listCLOs(catalogId).then(setClos).catch(() => setClos([]));
+    outcomesService.listConceptCLOMap(catalogId).then((rows) => {
+      const m: Record<string, number[]> = {};
+      rows.forEach((r) => { m[r.concept_node_id] = r.clo_ids; });
+      setConceptClos(m);
+    }).catch(() => setConceptClos({}));
   }, [catalogId]);
 
   // Load all PLOs, only used to show which PLOs a chosen CLO rolls up to.
@@ -218,6 +236,15 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
     if (!selectedConcept?.has_parent && target !== 'concept') setTarget('concept');
   }, [selectedConcept, target]);
 
+  // Picking a concept fills in the CLO the graph already links it to (the first one if there are several); a concept
+  // with no CLO leaves the dropdown empty for the teacher to choose. Either way it stays editable.
+  useEffect(() => {
+    if (!selectedConcept) { setSelectedCloId(''); setCloAutoFilled(false); return; }
+    const ids = (conceptClos[selectedConcept.id] || []).filter((id) => clos.some((c) => c.id === id));
+    setSelectedCloId(ids.length ? String(ids[0]) : '');
+    setCloAutoFilled(ids.length > 0);
+  }, [selectedConcept?.id, conceptClos, clos]);
+
   // Start an asynchronous generation job with the chosen options. The request only creates the job; progress is shown in GenerationProgressModal.
   const handleGenerate = async () => {
     if (!selectedConcept) return;
@@ -241,6 +268,10 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
           ? { question_styles: questionStyles, import_existing: importExisting && !!source }
           : {}),
         ...(contentType === 'assignment' ? { criteria_count: criteriaCount } : {}),
+        ...(contentType === 'slides' ? { slide_count: slideCount } : {}),
+        ...(contentType === 'assignment' || contentType === 'quiz'
+          ? { rubric_template_id: rubricTemplateId ? Number(rubricTemplateId) : null }
+          : {}),
       });
       setActiveJob(job);
       if (variant === 'card') setShowComposer(false);
@@ -618,7 +649,7 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
               </p>
             </div>
 
-            {contentType !== 'study_guide' && contentType !== 'assignment' && (
+            {contentType !== 'study_guide' && contentType !== 'assignment' && contentType !== 'slides' && (
               <div>
                 <label className="block text-xs font-semibold text-text-secondary mb-1.5">
                   {contentType === 'flashcard' ? 'Number of cards' : 'Number of questions'}
@@ -631,6 +662,32 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
                   value={count}
                   onChange={(e) => setCount(Math.min(20, Math.max(1, parseInt(e.target.value) || 5)))}
                 />
+              </div>
+            )}
+
+            {contentType === 'slides' && (
+              <div>
+                <label className="block text-xs font-semibold text-text-secondary mb-1.5">Number of slides</label>
+                <input
+                  type="number" min={3} max={20} className="input-light w-full text-sm" value={slideCount}
+                  onChange={(e) => setSlideCount(Math.min(20, Math.max(3, parseInt(e.target.value) || 8)))}
+                />
+              </div>
+            )}
+
+            {(contentType === 'assignment' || contentType === 'quiz') && (
+              <div>
+                <label className="block text-xs font-semibold text-text-secondary mb-1.5">Rubric template</label>
+                <select className="input-light w-full text-sm" value={rubricTemplateId} onChange={(e) => setRubricTemplateId(e.target.value)}>
+                  <option value="">My default (else the standard detailed rubric)</option>
+                  {rubricTemplates
+                    .filter((t) => t.applies_to === 'both' || t.applies_to === contentType)
+                    .map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+                <p className="text-[12px] text-text-muted mt-1.5">
+                  Every criterion comes with Excellent / Good / Fair / Poor descriptions.{' '}
+                  <a href="/rubric-templates" className="underline text-primary">Edit templates</a>
+                </p>
               </div>
             )}
 
@@ -664,7 +721,7 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
               <select
                 className="input-light w-full text-sm"
                 value={selectedCloId}
-                onChange={(e) => setSelectedCloId(e.target.value)}
+                onChange={(e) => { setSelectedCloId(e.target.value); setCloAutoFilled(false); }}
               >
                 <option value="">No CLO link</option>
                 {clos.map((clo) => (
@@ -672,7 +729,11 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
                 ))}
               </select>
               <p className="text-[12px] text-text-muted mt-1.5">
-                Tags this item as supporting one Course Learning Outcome, for CLO/PLO attainment reporting.
+                {selectedConcept && cloAutoFilled
+                  ? 'Filled in from the knowledge graph, which links this concept to this CLO. You can change it.'
+                  : selectedConcept && !selectedCloId && !(conceptClos[selectedConcept.id] || []).length
+                    ? 'The knowledge graph has no CLO for this concept yet. Choose one from the list.'
+                    : 'Tags this item as supporting one Course Learning Outcome, for CLO/PLO attainment reporting.'}
               </p>
               {selectedClo && (
                 <div className="flex flex-wrap items-center gap-1.5 mt-2">

@@ -49,6 +49,8 @@ export interface OutcomeChange {
   created_at: string | null;
   decided_at: string | null;
   can_decide: boolean;
+  /** What the changed fields said before the change. */
+  before?: Record<string, string>;
 }
 
 // Outcomes: GA/PLO/CLO CRUD and mappings, concept-to-CLO tagging, outcomes graph and student attainment.

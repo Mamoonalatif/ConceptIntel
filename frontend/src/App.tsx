@@ -11,6 +11,7 @@ import { LandingPage } from './pages/LandingPage';
 import { AboutPage } from './pages/AboutPage';
 import Login from './pages/Login';
 import Register from './pages/Register';
+const RubricTemplatesPage = React.lazy(() => import('./pages/RubricTemplatesPage'));
 const ForgotPassword = React.lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = React.lazy(() => import('./pages/ResetPassword'));
 const VerifyEmail = React.lazy(() => import('./pages/VerifyEmail'));
@@ -168,6 +169,14 @@ const AppContent: React.FC = () => {
           element={
             <PrivateRoute>
               <AnalyticsDashboard />
+            </PrivateRoute>
+          }
+        />
+        <Route
+          path="/rubric-templates"
+          element={
+            <PrivateRoute>
+              <RubricTemplatesPage />
             </PrivateRoute>
           }
         />

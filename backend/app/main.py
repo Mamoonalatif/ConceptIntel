@@ -355,6 +355,15 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         content={"detail": "; ".join(messages) or "Invalid request."},
     )
 
+# Any successful write moves the change counter (app/core/change_feed.py) so open browsers refresh themselves.
+@app.middleware("http")
+async def _bump_change_feed(request, call_next):
+    response = await call_next(request)
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status_code < 400 and "/sync/" not in request.url.path:
+        from app.core import change_feed
+        change_feed.bump()
+    return response
+
 # Compress JSON responses over 1 KB (dashboards and lists shrink ~5-10x, which is
 # most of the perceived wait on a slow connection). Added before CORS so CORS
 # headers are applied to the compressed response too.
@@ -410,6 +419,10 @@ app.include_router(exams_router, prefix="/api")
 app.include_router(practice_router, prefix="/api")
 app.include_router(live_router, prefix="/api")
 app.include_router(adaptive_engine_router, prefix="/api")
+from app.core.change_feed import router as change_feed_router
+from app.rubric_templates.routes import router as rubric_templates_router
+app.include_router(change_feed_router, prefix="/api")
+app.include_router(rubric_templates_router, prefix="/api")
 app.include_router(outcomes_router, prefix="/api")
 app.include_router(outcome_changes_router, prefix="/api")
 app.include_router(automation_router, prefix="/api")

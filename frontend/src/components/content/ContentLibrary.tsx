@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Library, Search, Filter, ExternalLink, Download, Printer, FileJson, Trash2,
   Check, X, Layers, ListChecks, BookOpen, Sparkles, ShieldCheck, ShieldAlert,
-  AlertTriangle, LayoutGrid, List, RefreshCw, Pencil, ArrowUpDown, Languages, ClipboardCheck,
+  AlertTriangle, LayoutGrid, List, RefreshCw, Pencil, ArrowUpDown, Languages, ClipboardCheck, Presentation,
 } from 'lucide-react';
 import { contentGenerationService } from '../../services/api';
 import type { GeneratedContentItem } from '../../services/api';
@@ -25,6 +25,7 @@ const TYPE_META: Record<string, { label: string; icon: React.ElementType; tint: 
   mcq: { label: 'Practice MCQs', icon: ListChecks, tint: 'text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-500/10 border-violet-200 dark:border-violet-500/20' },
   quiz: { label: 'Quiz', icon: ListChecks, tint: 'text-fuchsia-600 dark:text-fuchsia-400 bg-fuchsia-50 dark:bg-fuchsia-500/10 border-fuchsia-200 dark:border-fuchsia-500/20' },
   study_guide: { label: 'Study Guide', icon: BookOpen, tint: 'text-teal-600 dark:text-teal-400 bg-teal-50 dark:bg-teal-500/10 border-teal-200 dark:border-teal-500/20' },
+  slides: { label: 'Slides', icon: Presentation, tint: 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/10 border-indigo-200 dark:border-indigo-500/20' },
   assignment: { label: 'Assignment', icon: ClipboardCheck, tint: 'text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-500/10 border-orange-200 dark:border-orange-500/20' },
 };
 
@@ -46,6 +47,7 @@ const itemSize = (item: GeneratedContentItem): string => {
   if (item.content_type === 'flashcard') return `${(p.cards || []).length} cards`;
   if (item.content_type === 'study_guide') return `${(p.key_points || []).length} points`;
   if (item.content_type === 'assignment') return `${(p.criteria || []).length} rubric criteria`;
+  if (item.content_type === 'slides') return `${(p.slides || []).length} slides`;
   return `${(p.questions || []).length} questions`;
 };
 

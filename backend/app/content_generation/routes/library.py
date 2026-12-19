@@ -10,10 +10,12 @@ Endpoints:
   POST   /courses/{course_id}/content/{content_id}/review      - approve/reject an item
   DELETE /courses/{course_id}/content/{content_id}             - delete an item the teacher owns
 """
+import io
 import json
+import re
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from app.courses.access import get_course_or_404 as _get_course_or_404
@@ -129,6 +131,70 @@ def get_content(
     if current_user.role.lower() == "student" and item.status != "Approved":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This content hasn't been approved yet.")
     return _to_out(item, db)
+
+
+def build_pptx(title: str, slides: list) -> bytes:
+    """A PowerPoint file for a generated slide deck: one slide per entry, bullets as body text, speaker notes in the notes pane."""
+    from pptx import Presentation
+    from pptx.util import Pt
+
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = 12192000, 6858000  # 16:9
+    for i, sl in enumerate(slides):
+        if i == 0:
+            slide = prs.slides.add_slide(prs.slide_layouts[0])
+            slide.shapes.title.text = sl.get("title") or title
+            body = slide.placeholders[1].text_frame
+            body.text = (sl.get("bullets") or [""])[0]
+            for b in (sl.get("bullets") or [])[1:]:
+                body.add_paragraph().text = b
+        else:
+            slide = prs.slides.add_slide(prs.slide_layouts[1])
+            slide.shapes.title.text = sl.get("title", "")
+            body = slide.placeholders[1].text_frame
+            bullets = sl.get("bullets") or [""]
+            body.text = bullets[0]
+            for b in bullets[1:]:
+                body.add_paragraph().text = b
+            for p in body.paragraphs:
+                for r in p.runs:
+                    r.font.size = Pt(24)
+        note = (sl.get("speaker_notes") or "").strip()
+        if sl.get("visual"):
+            note = f"{note}\n\nSuggested visual: {sl['visual']}".strip()
+        if note:
+            slide.notes_slide.notes_text_frame.text = note
+    out = io.BytesIO()
+    prs.save(out)
+    return out.getvalue()
+
+
+@router.get("/{course_id}/content/{content_id}/export-pptx")
+def export_slides_pptx(
+    course_id: int,
+    content_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Downloads a generated slide deck as a .pptx (same access rules as reading the item)."""
+    course = _get_course_or_404(db, course_id)
+    assert_course_access(db, course, current_user)
+    item = db.query(GeneratedContent).filter(
+        GeneratedContent.id == content_id, GeneratedContent.course_id == course_id
+    ).first()
+    if not item or item.content_type != "slides":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Slide deck not found")
+    if current_user.role.lower() == "student" and item.status != "Approved":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This content hasn't been approved yet.")
+    slides = (json.loads(item.payload_json or "{}")).get("slides") or []
+    if not slides:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This deck has no slides.")
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", item.title or "slides")[:80] or "slides"
+    return Response(
+        content=build_pptx(item.title or "Slides", slides),
+        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        headers={"Content-Disposition": f'attachment; filename="{name}.pptx"'},
+    )
 
 
 # UI→API: ContentViewerPage.tsx · badgeClassFor() → contentGenerationService.attempts

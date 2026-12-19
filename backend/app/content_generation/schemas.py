@@ -83,6 +83,14 @@ class StudyGuideOut(BaseModel):
     connections: Optional[str] = None
 
 
+class SlideOut(BaseModel):
+    """One slide of a generated lecture deck."""
+    title: str
+    bullets: list[str]
+    speaker_notes: str = ""
+    visual: str = ""  # a suggestion for a diagram or picture, if one would help
+
+
 class AssignmentLevelOut(BaseModel):
     """One performance level (e.g. Excellent/Good/Fair/Poor) of a drafted rubric
     criterion - becomes a RubricLevel row when the assignment is posted."""
@@ -182,6 +190,17 @@ class GenerateContentRequest(BaseModel):
     # unset means the prompt's own default judgement call (3-6, see
     # content_generation/service.py's "assignment" system prompt).
     criteria_count: Optional[int] = None
+    # Only used for "slides": how many slides to make.
+    slide_count: int = 8
+    # Assignment and quiz: which of the teacher's rubric templates to apply (negative ids are the standard ones).
+    # Unset means their default template, else the standard detailed rubric.
+    rubric_template_id: Optional[int] = None
+
+    @field_validator("slide_count")
+    @classmethod
+    def bounded_slides(cls, v: int) -> int:
+        """A deck is 3 to 20 slides."""
+        return max(3, min(20, int(v or 8)))
 
     @field_validator("language")
     @classmethod
@@ -221,8 +240,8 @@ class GenerateContentRequest(BaseModel):
     @classmethod
     def valid_type(cls, v: str) -> str:
         """Only the supported content types are accepted."""
-        if v not in ("flashcard", "mcq", "quiz", "study_guide", "assignment"):
-            raise ValueError("content_type must be one of: flashcard, mcq, quiz, study_guide, assignment")
+        if v not in ("flashcard", "mcq", "quiz", "study_guide", "assignment", "slides"):
+            raise ValueError("content_type must be one of: flashcard, mcq, quiz, study_guide, assignment, slides")
         return v
 
     @field_validator("difficulty")
