@@ -349,4 +349,34 @@ def test_viva_questions_marks_and_web_check_setup(client, world, monkeypatch):
     viva = r.json()["viva"]
     assert viva["marks"] == 7 and viva["held"] is True and viva["questions"]  # questions kept
     assert client.put(f"{base}/viva", json={"marks": 11, "max_marks": 10}, headers=_teacher(world)).status_code == 400
+    from app.config import settings
+    for name in ("SERPER_API_KEY", "GOOGLE_SEARCH_API_KEY", "GOOGLE_SEARCH_CX"):
+        monkeypatch.setattr(settings, name, "")  # whatever the developer's .env holds
     assert client.post(f"{base}/web-check", headers=_teacher(world)).status_code == 400  # no search key configured
+
+
+def test_web_check_uses_serper_when_keyed(monkeypatch):
+    from app.assignments import web_check_service as w
+    from app.config import settings
+    monkeypatch.setattr(settings, "SERPER_API_KEY", "k")
+    sentence = "a variable is a named location in memory that stores a value which can change while the program runs"
+
+    class R:
+        status_code = 200
+        text = ""
+        def json(self): return {"organic": [{"link": "https://x.test/a", "title": "Variables", "snippet": sentence}]}
+    monkeypatch.setattr(w.requests, "post", lambda *a, **k: R())
+    assert w.configured()
+    out = w.check_text(sentence + ". " + "Another filler sentence about something else entirely that is long enough to count here.")
+    assert out["matches"] and out["matches"][0]["url"] == "https://x.test/a"
+
+
+def test_approve_all_returns_every_pending_ai_grade(client, world, monkeypatch):
+    _stub_ai(monkeypatch)
+    a = _make_assignment(client, world)
+    base = f"/api/courses/{world['course']}/assignments/{a['id']}"
+    sid = _submit_text(client, world, a["id"], LONG_ANSWER, n=1).json()["id"]
+    client.post(f"{base}/submissions/{sid}/grade", headers=_teacher(world))
+    r = client.post(f"{base}/grades/approve-all", headers=_teacher(world))
+    assert r.status_code == 200
+    assert [s["grade_status"] for s in r.json()] == ["Approved"]

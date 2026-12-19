@@ -8,7 +8,7 @@ Endpoints (all under the /courses prefix):
 """
 import json
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import or_
@@ -379,3 +379,24 @@ def reject_grade(
     db.refresh(submission)
 
     return _submission_to_response(submission)
+
+
+# UI→API: Assignments.tsx · "Approve all AI grades" button → assignmentService.approveAllGrades
+@router.post("/{course_id}/assignments/{assignment_id}/grades/approve-all", response_model=List[SubmissionResponse])
+def approve_all_grades(
+    course_id: int,
+    assignment_id: int,
+    db: Session = Depends(get_db),
+    current_teacher: User = Depends(get_current_teacher),
+):
+    """Approves every pending AI grade of this assignment as it stands (no overrides) in one go, each exactly as the
+    single approve does (attainment, mastery, notification). For the teacher who has skimmed the drafts and agrees."""
+    assignment = _get_owned_assignment(db, course_id, assignment_id, current_teacher.id)
+    pending = [s.id for s in assignment.submissions if s.grade_status == "PendingReview" and s.pending_result_json]
+    for sid in pending:
+        try:
+            approve_grade(course_id, assignment_id, sid, None, db, current_teacher)
+        except HTTPException:
+            db.rollback()
+    db.refresh(assignment)
+    return [_submission_to_response(s) for s in assignment.submissions]

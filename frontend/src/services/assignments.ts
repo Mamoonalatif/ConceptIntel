@@ -292,6 +292,11 @@ export const assignmentService = {
     const res = await api.post(`/courses/${courseId}/assignments/${assignmentId}/similarity/check`, null, { timeout: 120000 });
     return res.data;
   },
+  // Teacher: approves every pending AI grade of an assignment as drafted.
+  approveAllGrades: async (courseId: number, assignmentId: number): Promise<SubmissionItem[]> => {
+    const res = await api.post(`/courses/${courseId}/assignments/${assignmentId}/grades/approve-all`, null, { timeout: 120000 });
+    return res.data;
+  },
   // Teacher: searches the web for a few sentences of one submission (free Google search, a few queries).
   webCheck: async (courseId: number, assignmentId: number, submissionId: number): Promise<SubmissionItem> => {
     const res = await api.post(`/courses/${courseId}/assignments/${assignmentId}/submissions/${submissionId}/web-check`, null, { timeout: 60000 });

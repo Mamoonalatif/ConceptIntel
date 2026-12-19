@@ -1,7 +1,7 @@
 """Web copy check: searches the web for a few distinctive sentences of a submission and reports pages that contain them.
 Uses Google Programmable Search (free: about 100 searches a day) and runs only when a teacher clicks it for one
 submission (up to MAX_QUERIES searches). It finds text that exists on public web pages; it cannot see books,
-paywalled sites or AI-generated text. Needs GOOGLE_SEARCH_API_KEY and GOOGLE_SEARCH_CX in the backend settings."""
+paywalled sites or AI-generated text. Needs SERPER_API_KEY (serper.dev, free signup) or GOOGLE_SEARCH_API_KEY + GOOGLE_SEARCH_CX in the backend settings."""
 import logging
 import re
 from datetime import datetime
@@ -20,7 +20,7 @@ MATCH_OVERLAP = 0.25   # share of the sentence's word 4-grams that must show up 
 
 
 def configured() -> bool:
-    return bool(settings.GOOGLE_SEARCH_API_KEY and settings.GOOGLE_SEARCH_CX)
+    return bool(settings.SERPER_API_KEY or (settings.GOOGLE_SEARCH_API_KEY and settings.GOOGLE_SEARCH_CX))
 
 
 def pick_sentences(text: str, brief_shingles: Set[str], n: int = MAX_QUERIES) -> List[str]:
@@ -41,7 +41,21 @@ def pick_sentences(text: str, brief_shingles: Set[str], n: int = MAX_QUERIES) ->
     return [cands[int(i * step)] for i in range(n)]
 
 
+def _search_serper(sentence: str) -> List[Dict]:
+    r = requests.post(
+        "https://google.serper.dev/search",
+        headers={"X-API-KEY": settings.SERPER_API_KEY, "Content-Type": "application/json"},
+        json={"q": f'"{sentence}"', "num": 3},
+        timeout=15,
+    )
+    if r.status_code != 200:
+        raise RuntimeError(f"Search failed ({r.status_code}): {r.text[:160]}")
+    return [{"link": o.get("link"), "title": o.get("title"), "snippet": o.get("snippet")} for o in (r.json().get("organic") or [])]
+
+
 def _search(sentence: str) -> List[Dict]:
+    if settings.SERPER_API_KEY:
+        return _search_serper(sentence)
     r = requests.get(
         "https://www.googleapis.com/customsearch/v1",
         params={"key": settings.GOOGLE_SEARCH_API_KEY, "cx": settings.GOOGLE_SEARCH_CX, "q": f'"{sentence}"', "num": 3},

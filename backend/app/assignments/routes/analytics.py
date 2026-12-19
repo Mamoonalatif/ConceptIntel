@@ -72,7 +72,7 @@ def web_check(
     """Searches the web for a few distinctive sentences of this one submission (a handful of free searches)."""
     if not web_check_service.configured():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Web search is not set up. Add GOOGLE_SEARCH_API_KEY and GOOGLE_SEARCH_CX to the backend settings.")
+                            detail="Web search is not set up. Add SERPER_API_KEY (free at serper.dev) to the backend settings.")
     assignment = _get_owned_assignment(db, course_id, assignment_id, current_teacher.id)
     sub = _get_submission_or_404(assignment, submission_id)
     text = similarity_service.extract_and_cache_text(db, sub)

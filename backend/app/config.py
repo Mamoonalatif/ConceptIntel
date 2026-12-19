@@ -43,6 +43,8 @@ class Settings:
     # Optional: Google Programmable Search (free ~100 searches/day) for the assignment web-copy check. Off when unset.
     GOOGLE_SEARCH_API_KEY: str = os.getenv("GOOGLE_SEARCH_API_KEY", "")
     GOOGLE_SEARCH_CX: str = os.getenv("GOOGLE_SEARCH_CX", "")
+    # Alternative to Google (which no longer gives new projects the Custom Search API): serper.dev, free signup, searches the whole web.
+    SERPER_API_KEY: str = os.getenv("SERPER_API_KEY", "")
 
     # Public URL of the deployed frontend (e.g. https://conceptintel.vercel.app, no
     # trailing slash needed) - used to build links in outbound emails/notifications

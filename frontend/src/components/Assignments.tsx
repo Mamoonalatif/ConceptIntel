@@ -114,6 +114,38 @@ const SimilarityBadge: React.FC<{ report?: SimilarityReport | null }> = ({ repor
   );
 };
 
+// The graded feedback as a skimmable card: the overall summary first, then one short line per criterion/concept with
+// its marks, so a teacher can judge a submission in seconds instead of reading a wall of text. Same text the student gets.
+const FeedbackCard: React.FC<{ text: string; grade?: number | null }> = ({ text, grade }) => {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const summary = lines.filter((l) => !l.startsWith('- ')).join(' ');
+  const items = lines.filter((l) => l.startsWith('- ')).map((l) => l.slice(2));
+  return (
+    <div className="bg-surface border border-border rounded-lg p-2.5 space-y-2">
+      {summary && (
+        <p className="text-[12px] text-text-primary leading-snug">
+          {grade != null && <span className="font-bold text-secondary mr-1.5">{Math.round(grade)}/100</span>}{summary}
+        </p>
+      )}
+      {items.length > 0 && (
+        <ul className="space-y-1">
+          {items.map((it, i) => {
+            const m = it.match(/^(.*?\(([\d.]+)\/([\d.]+)\)(?:\s*\[[^\]]*\])?):\s*(.*)$/);
+            if (!m) return <li key={i} className="text-[12px] text-text-secondary">{it}</li>;
+            const ratio = Number(m[3]) ? Number(m[2]) / Number(m[3]) : 0;
+            const tone = ratio >= 0.75 ? 'text-emerald-600' : ratio >= 0.5 ? 'text-amber-600' : 'text-rose-600';
+            return (
+              <li key={i} className="text-[12px] text-text-secondary leading-snug">
+                <span className={`font-semibold ${tone}`}>{m[1]}</span> — {m[4]}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+};
+
 // AI-detected misconceptions for one submission (what was wrong and the correct idea); hidden when there are none.
 const MisconceptionList: React.FC<{ items?: Misconception[] | null; audience: 'teacher' | 'student' }> = ({ items, audience }) => {
   if (!items || items.length === 0) return null;
@@ -619,6 +651,21 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
     assignmentService.listMisconceptions(courseId, assignmentId)
       .then((groups) => setClassMisconceptions((prev) => ({ ...prev, [assignmentId]: groups })))
       .catch(() => undefined);
+  };
+
+  // Teacher: approve every pending AI grade of an assignment as drafted.
+  const [approvingAllId, setApprovingAllId] = useState<number | null>(null);
+  const handleApproveAll = async (assignmentId: number, n: number) => {
+    if (!window.confirm(`Approve and return all ${n} AI-graded submission${n === 1 ? '' : 's'} as drafted? Students will see their grade and feedback.`)) return;
+    setApprovingAllId(assignmentId);
+    try {
+      const updated = await assignmentService.approveAllGrades(courseId, assignmentId);
+      setSubmissions((prev) => ({ ...prev, [assignmentId]: updated }));
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not approve the grades.'));
+    } finally {
+      setApprovingAllId(null);
+    }
   };
 
   // Teacher: re-run the similar-assignment check across all submissions of an assignment and refresh the list.
@@ -1288,6 +1335,16 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
                           {/* Class-wide misconceptions (AI) and the similar-assignment re-check control. */}
                           <div className="flex items-center justify-between gap-2">
                             <p className="text-[11px] font-bold text-text-secondary uppercase tracking-wider">{submissions[item.id].length} submission(s)</p>
+                            {submissions[item.id].filter((s) => s.grade_status === 'PendingReview').length > 0 && (
+                              <button
+                                onClick={() => handleApproveAll(item.id, submissions[item.id].filter((s) => s.grade_status === 'PendingReview').length)}
+                                disabled={approvingAllId === item.id}
+                                className="btn-primary text-[12px] px-2.5 py-1 disabled:opacity-50"
+                                title="Approve every AI-graded submission as drafted"
+                              >
+                                {approvingAllId === item.id ? 'Approving…' : `Approve all AI grades (${submissions[item.id].filter((s) => s.grade_status === 'PendingReview').length})`}
+                              </button>
+                            )}
                             <button
                               onClick={() => handleCheckSimilarity(item.id)}
                               disabled={checkingSimilarityId === item.id}
@@ -1359,11 +1416,7 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
                                   )}
                                 </div>
                               )}
-                              {sub.feedback && editingGradeId !== sub.id && (
-                                <div className="bg-surface border border-border rounded-lg p-2.5 text-[12px] text-text-secondary whitespace-pre-wrap">
-                                  {sub.feedback}
-                                </div>
-                              )}
+                              {sub.feedback && editingGradeId !== sub.id && <FeedbackCard text={sub.feedback} grade={sub.grade} />}
                                               {editingGradeId !== sub.id && <MisconceptionList items={sub.misconceptions} audience="teacher" />}
                               <VivaPanel courseId={courseId} assignmentId={item.id} sub={sub}
                                 onUpdated={(u) => setSubmissions((prev) => ({ ...prev, [item.id]: (prev[item.id] || []).map((x) => (x.id === u.id ? u : x)) }))} />
