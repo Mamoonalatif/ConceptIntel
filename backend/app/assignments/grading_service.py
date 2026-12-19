@@ -226,6 +226,7 @@ Student's submission (extracted text, first 12000 characters):
 """
 
     last_error = None
+    brevity = ""  # added after a cut-off answer: the reply was too long for the token budget, so ask for shorter feedback
     for attempt in range(3):
         try:
             started = time.monotonic()
@@ -234,7 +235,7 @@ Student's submission (extracted text, first 12000 characters):
                 model=settings.GENERATION_MODEL,
                 messages=[
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_content},
+                    {"role": "user", "content": user_content + brevity},
                 ],
                 response_format={"type": "json_object"},
                 temperature=0.2,
@@ -244,8 +245,8 @@ Student's submission (extracted text, first 12000 characters):
                 # mode returns message.content=None, which crashed json.loads
                 # with a cryptic "not NoneType" error on every retry, not just
                 # occasionally - see generation_service.py for the full explanation).
-                max_tokens=3000,
-                timeout=60.0,
+                max_tokens=6000,
+                timeout=90.0,
                 extra_body=_reasoning_extra_body(),
             )
             logger.info("Grading request finished in %.1fs", time.monotonic() - started)
@@ -254,6 +255,9 @@ Student's submission (extracted text, first 12000 characters):
                 raise ValueError(
                     f"Model returned empty content (finish_reason={response.choices[0].finish_reason})."
                 )
+            if response.choices[0].finish_reason == "length":
+                brevity = "\n\nIMPORTANT: your last answer was cut off for being too long. Keep every feedback sentence under 20 words and list at most 6 concept_scores and 3 misconceptions."
+                raise ValueError("The model's answer was cut off (too long); retrying with shorter feedback.")
             data = json.loads(raw_content)
             data.setdefault("concept_scores", [])
             data.setdefault("criterion_scores", [])
