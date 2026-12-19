@@ -264,8 +264,15 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
   useEffect(() => { setExtraIds((cur) => cur.filter((id) => id !== selectedConceptId)); }, [selectedConceptId]);
 
   // Adds every concept of one schedule day (matched to the concept graph by name); the first becomes the main concept if none is chosen.
+  // A key starting with "week:" adds every day of that week (any number of weeks can be added, one after another).
+  const weekOf = (heading: string) => heading.split(' · ')[0];
   const addDay = (key: string) => {
-    const d = scheduleDays.find((x) => x.key === key);
+    const d = key.startsWith('week:')
+      ? (() => {
+          const days = scheduleDays.filter((x) => weekOf(x.heading) === key.slice(5));
+          return days.length ? { key, heading: key.slice(5), topics: days.flatMap((x) => x.topics) } : undefined;
+        })()
+      : scheduleDays.find((x) => x.key === key);
     if (!d) return;
     const byName = new Map(concepts.map((c) => [c.name.trim().toLowerCase(), c.id]));
     const ids = d.topics.map((t) => byName.get(t.trim().toLowerCase())).filter((x): x is string => !!x);
@@ -273,7 +280,7 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
     if (!ids.length) return;
     const main = selectedConceptId || ids[0];
     if (!selectedConceptId) setSelectedConceptId(main);
-    setExtraIds((cur) => Array.from(new Set([...cur, ...ids.filter((i) => i !== main)])).slice(0, 11));
+    setExtraIds((cur) => Array.from(new Set([...cur, ...ids.filter((i) => i !== main)])));
   };
 
   const handleGenerate = async () => {
@@ -497,12 +504,15 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
                 <div className="mt-3 rounded-xl border border-dashed border-border p-3 space-y-2">
                   <p className="text-xs font-semibold text-text-secondary">Cover more than one concept in a single item</p>
                   <div className="grid sm:grid-cols-2 gap-2">
-                    <select className="input-light w-full text-sm" value="" onChange={(e) => { const v = e.target.value; if (v) { if (!selectedConceptId) setSelectedConceptId(v); else if (v !== selectedConceptId) setExtraIds((c) => (c.includes(v) || c.length >= 11 ? c : [...c, v])); } }}>
+                    <select className="input-light w-full text-sm" value="" onChange={(e) => { const v = e.target.value; if (v) { if (!selectedConceptId) setSelectedConceptId(v); else if (v !== selectedConceptId) setExtraIds((c) => (c.includes(v) ? c : [...c, v])); } }}>
                       <option value="">Add another concept…</option>
                       {concepts.filter((c) => c.id !== selectedConceptId && !extraIds.includes(c.id)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                     </select>
                     <select className="input-light w-full text-sm" value="" onChange={(e) => { if (e.target.value) addDay(e.target.value); }} disabled={!scheduleDays.length}>
                       <option value="">{scheduleDays.length ? 'Add a whole week / day…' : 'No schedule yet'}</option>
+                      {Array.from(new Set(scheduleDays.map((d) => weekOf(d.heading)))).map((w) => (
+                        <option key={`w${w}`} value={`week:${w}`}>{w} — the whole week ({scheduleDays.filter((d) => weekOf(d.heading) === w).reduce((n, d) => n + d.topics.length, 0)} topics)</option>
+                      ))}
                       {scheduleDays.map((d) => <option key={d.key} value={d.key}>{d.heading} ({d.topics.length} topics)</option>)}
                     </select>
                   </div>

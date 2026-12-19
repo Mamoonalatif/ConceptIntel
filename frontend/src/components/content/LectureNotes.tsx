@@ -27,7 +27,7 @@ const KIND_LABEL: Record<string, string> = {
 
 // One row of a day's box: either a lecture note or a generated item, with the same few fields.
 interface PlanRow { key: string; kind: string; title: string; topic: string; status: string; id: number; isNote: boolean; merged: boolean; sort: number }
-interface PlanDay { key: string; heading: string; weekLabel: string; order: number; topics: string[]; rows: PlanRow[]; separate: number }
+interface PlanDay { key: string; heading: string; weekLabel: string; order: number; topics: string[]; rows: PlanRow[]; visible: PlanRow[]; separate: number }
 interface ApiDay { key: string; heading: string; week_label: string; day: number; topics: string[] }
 const KIND_ORDER = ['note', 'slides', 'study_guide', 'flashcard', 'mcq', 'quiz', 'assignment'];
 
@@ -55,6 +55,11 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
   // What "Merge this day" joins; each kind can be left out.
   const [mergeKinds, setMergeKinds] = useState<Set<string>>(new Set(ALL_KINDS));
   const [mergeLimits, setMergeLimits] = useState<MergeLimits>({});
+  // Filters for the day-by-day list: which kind, merged or not, and approval state ('' = everything).
+  const [fKind, setFKind] = useState('');
+  const [fMerge, setFMerge] = useState<'' | 'merged' | 'separate'>('');
+  const [fStatus, setFStatus] = useState('');
+  const filtering = !!(fKind || fMerge || fStatus);
   // Days whose separate (pre-merge) items are shown again.
   const [showSeparate, setShowSeparate] = useState<Set<string>>(new Set());
   // Slide decks ticked for export (by item id); a day with none ticked exports all of its decks.
@@ -117,7 +122,7 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
   // The days come from the schedule (computed on the server, in teaching order); every generated item is dropped into the day
   // its topic belongs to, and listed in that day's topic order.
   const days: PlanDay[] = (() => {
-    const out: PlanDay[] = apiDays.map((d, i) => ({ key: d.key, heading: d.heading, weekLabel: d.week_label, order: i, topics: d.topics, rows: [], separate: 0 }));
+    const out: PlanDay[] = apiDays.map((d, i) => ({ key: d.key, heading: d.heading, weekLabel: d.week_label, order: i, topics: d.topics, rows: [], visible: [], separate: 0 }));
     const byTopic = new Map<string, PlanDay>();
     const byHeading = new Map<string, PlanDay>();
     out.forEach((d) => { byHeading.set(d.heading.toLowerCase(), d); d.topics.forEach((t) => byTopic.set(t.toLowerCase(), d)); });
@@ -125,7 +130,7 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
     const place = (topic: string) => {
       const hit = byHeading.get(topic.trim().toLowerCase()) || byTopic.get(topic.trim().toLowerCase());
       if (hit) return hit;
-      if (!other) { other = { key: 'other', heading: 'Not in the schedule', weekLabel: '', order: 9999, topics: [], rows: [], separate: 0 }; out.push(other); }
+      if (!other) { other = { key: 'other', heading: 'Not in the schedule', weekLabel: '', order: 9999, topics: [], rows: [], visible: [], separate: 0 }; out.push(other); }
       if (!other.topics.includes(topic)) other.topics.push(topic);
       return other;
     };
@@ -152,10 +157,12 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
       const noteMerged = d.rows.some((r) => r.isNote && r.merged);
       const isSeparate = (r: PlanRow) => (r.isNote ? noteMerged && !r.merged : !r.merged && mergedFrom.has(r.id));
       d.separate = d.rows.filter(isSeparate).length;
-      d.rows = d.rows.filter((r) => showSeparate.has(d.key) || !isSeparate(r));
+      d.rows = d.rows.filter((r) => showSeparate.has(d.key) || fMerge === 'separate' || !isSeparate(r));
       d.rows.sort((x, y) => x.sort - y.sort);
+      d.visible = d.rows.filter((r) =>
+        (!fKind || r.kind === fKind) && (!fMerge || (fMerge === 'merged' ? r.merged : !r.merged)) && (!fStatus || r.status === fStatus));
     });
-    return out.filter((d) => d.rows.length > 0).sort((x, y) => x.order - y.order);
+    return out.filter((d) => d.rows.length > 0 && (!filtering || d.visible.length > 0)).sort((x, y) => x.order - y.order);
   })();
 
   // Joins a day's slides and notes into one item each (no AI; content copied unchanged, one topic after the other).
@@ -199,7 +206,7 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
       setError(apiErrorMessage(e, 'Could not update this item.'));
     }
   };
-  const approveDay = (d: PlanDay) => d.rows.filter((r) => r.status !== 'Approved').forEach((r) => decideRow(r, true));
+  const approveDay = (d: PlanDay) => d.visible.filter((r) => r.status !== 'Approved').forEach((r) => decideRow(r, true));
 
   if (loading) return <p className="text-sm text-text-secondary">Loading…</p>;
 
@@ -269,7 +276,7 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
         </div>
       )}
 
-      {canManage && days.length > 0 && (
+      {canManage && (days.length > 0 || filtering) && (
         <div className="space-y-3">
           <div>
             <h3 className="font-semibold text-text-primary">Day by day</h3>
@@ -277,15 +284,41 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
               The schedule's topics are split into your lectures per week (Day 1, Day 2, and so on, in order). Approve a whole day at once, or item by item. This only manages what is already made.
             </p>
           </div>
+          <div className="card p-3 flex flex-wrap items-center gap-3 text-xs">
+            <span className="font-semibold text-text-secondary">Filter</span>
+            <label className="flex items-center gap-1.5">Type
+              <select className="input py-1" value={fKind} onChange={(e) => setFKind(e.target.value)}>
+                <option value="">All types</option>
+                {['note', 'slides', 'study_guide', 'flashcard', 'mcq', 'quiz', 'assignment'].map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5">Merging
+              <select className="input py-1" value={fMerge} onChange={(e) => setFMerge(e.target.value as '' | 'merged' | 'separate')}>
+                <option value="">Merged and not merged</option>
+                <option value="merged">Merged only</option>
+                <option value="separate">Not merged only</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5">Status
+              <select className="input py-1" value={fStatus} onChange={(e) => setFStatus(e.target.value)}>
+                <option value="">Any status</option>
+                <option value="PendingReview">Pending</option>
+                <option value="Approved">Approved</option>
+                <option value="Rejected">Rejected</option>
+              </select>
+            </label>
+            {filtering && <button className="text-primary font-semibold hover:underline" onClick={() => { setFKind(''); setFMerge(''); setFStatus(''); }}>Clear filters</button>}
+          </div>
+          {filtering && days.length === 0 && <p className="text-xs text-text-muted">Nothing matches these filters.</p>}
           {days.map((d) => {
-            const waiting = d.rows.filter((r) => r.status !== 'Approved').length;
+            const waiting = d.visible.filter((r) => r.status !== 'Approved').length;
             return (
               <div key={d.key} className="card p-4">
                 <div className="flex items-start justify-between gap-3 flex-wrap">
                   <div>
                     <p className="font-semibold text-text-primary">{d.heading}</p>
                     <p className="text-xs text-text-secondary">
-                      {d.topics.length} topic{d.topics.length === 1 ? '' : 's'} · {d.rows.length} item{d.rows.length === 1 ? '' : 's'}
+                      {d.topics.length} topic{d.topics.length === 1 ? '' : 's'} · {filtering ? `${d.visible.length} of ${d.rows.length}` : d.rows.length} item{d.rows.length === 1 ? '' : 's'}
                     </p>
                   </div>
                   {waiting > 0
@@ -319,7 +352,7 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
                   </div>
                 )}
                 <ul className="mt-3 divide-y divide-border">
-                  {d.rows.map((r) => (
+                  {d.visible.map((r) => (
                     <li key={r.key} className="flex items-center gap-3 py-2 text-sm">
                       <span className="w-28 shrink-0 text-xs font-semibold text-text-secondary">{r.merged ? 'Merged ' : ''}{KIND_LABEL[r.kind] || r.kind}</span>
                       <span className="flex-1 min-w-0 truncate" title={r.title}>{r.title}{r.merged ? '' : ` — ${r.topic}`}</span>

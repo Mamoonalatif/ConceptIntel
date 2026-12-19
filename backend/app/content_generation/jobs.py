@@ -34,6 +34,10 @@ from app.notifications.service import create_notification
 from app.notifications.types import NotificationType
 from app.rag.retrieval import format_excerpts, retrieve_for_concept, retrieve_or_raise, GroundingError, USE_MATERIAL_REQUIRED_MESSAGE
 
+# How many concepts one item may cover (a whole term is ~13 weeks), and how many course excerpts it is grounded on.
+MAX_CONCEPTS_PER_ITEM = 200
+MAX_POOLED_EXCERPTS = 40
+
 logger = logging.getLogger("conceptintel.content_generation.jobs")
 
 
@@ -124,11 +128,13 @@ def run_generation_job(job_id: int) -> None:
         extra_nodes = []
         if req.get("extra_concept_ids") and target == "concept":
             by_id = {n.get("id"): n for n in graph.get("nodes", [])}
-            extra_nodes = [by_id[i] for i in dict.fromkeys(req["extra_concept_ids"][:11]) if i in by_id and i != node_id]
+            extra_nodes = [by_id[i] for i in dict.fromkeys(req["extra_concept_ids"][:MAX_CONCEPTS_PER_ITEM - 1]) if i in by_id and i != node_id]
             if extra_nodes:
                 names = [concept_name] + [n.get("name") or "" for n in extra_nodes]
+                # A long list (a whole week or more) gets shorter descriptions so the request stays a sensible size.
+                clip = 100000 if len(names) <= 12 else 140
                 description = "\n".join(
-                    f"{n}: {d}" for n, d in zip(names, [description] + [(x.get("description") or "") for x in extra_nodes])
+                    f"{n}: {d[:clip]}" for n, d in zip(names, [description] + [(x.get("description") or "") for x in extra_nodes])
                 )
                 concept_name = " + ".join(names)
                 parent_name = parent_description = ""
@@ -150,16 +156,24 @@ def run_generation_job(job_id: int) -> None:
             _set_stage(db, job, "Finding relevant course material")
             try:
                 if extra_nodes:  # the joined text matches nothing well, so ask for each concept in turn and pool the excerpts
-                    hits, seen_chunks = [], set()
+                    per_concept, seen_chunks = [], set()
                     for n in [node] + extra_nodes:
                         try:
                             got = retrieve_or_raise(db, job.course_id, n.get("name") or "", n.get("description") or "")
                         except GroundingError:
                             continue
+                        mine = []
                         for h in got:
                             if h.get("chunk_id") not in seen_chunks:
                                 seen_chunks.add(h.get("chunk_id"))
-                                hits.append(h)
+                                mine.append(h)
+                        per_concept.append(mine)
+                    # Take the best excerpts of each concept in turn, so a long list of concepts cannot swamp the request.
+                    hits = []
+                    for rank in range(max((len(m) for m in per_concept), default=0)):
+                        for m in per_concept:
+                            if rank < len(m) and len(hits) < MAX_POOLED_EXCERPTS:
+                                hits.append(m[rank])
                     if not hits:
                         raise GroundingError("None of the course material matched these concepts yet.", 422)
                 else:
