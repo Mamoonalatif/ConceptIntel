@@ -16,7 +16,7 @@ export const MergeOptions: React.FC<{
   limits: MergeLimits; onLimits: (l: MergeLimits) => void;
 }> = ({ kinds, onKinds, limits, onLimits }) => (
   <div className="space-y-1.5 text-xs text-text-secondary">
-    <p className="text-text-muted">Tick what to merge, and how many to keep from each topic (blank = all).</p>
+    <p className="text-text-muted">Tick what to merge, and how many to keep in total for the day (blank = all). They are shared equally between the day's topics.</p>
     {ROWS.map((r) => (
       <div key={r.kind} className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <label className="flex items-center gap-1.5 w-32">
@@ -30,7 +30,7 @@ export const MergeOptions: React.FC<{
             <input type="number" min={1} max={200} placeholder="all" className="input py-0.5 w-16" disabled={!kinds.has(r.kind)}
               value={limits[l.key] ?? ''}
               onChange={(e) => onLimits({ ...limits, [l.key]: e.target.value ? Math.max(1, Number(e.target.value)) : undefined })} />
-            {l.label} per topic
+            {l.label} for the day
           </label>
         ))}
       </div>

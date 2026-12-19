@@ -178,7 +178,7 @@ class MergeIn(BaseModel):
     kinds: List[str] = ["slides", "notes", "flashcards", "guides"]
     decks: int = 1
     max_minutes: int = 60
-    # How many to keep from EACH topic (0 or missing = all): slides, flashcards, key_points, questions.
+    # How many to keep in the merged DAY in total (0 or missing = all): slides, flashcards, key_points, questions.
     limits: dict = {}
 
 

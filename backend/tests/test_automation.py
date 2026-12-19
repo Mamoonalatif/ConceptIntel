@@ -292,8 +292,11 @@ def test_merge_flashcards_and_study_guides_keep_everything_in_topic_order(db):
     assert len(json.loads(db.get(GeneratedContent, merge_flashcards(db, course, course.teacher_id, "Again", topics)).payload_json)["cards"]) == 3
 
 
-def test_merge_limits_keep_only_the_first_n_of_each_topic(db):
-    from app.automation.merge import merge_flashcards, merge_slides
+def test_merge_limits_are_per_day_and_spread_over_the_topics(db):
+    from app.automation.merge import _spread, merge_flashcards, merge_slides
+    assert [len(x) for x in _spread([list(range(10)), list(range(2)), list(range(10))], 9)] == [4, 2, 3] or \
+        sum(len(x) for x in _spread([list(range(10)), list(range(2)), list(range(10))], 9)) == 9
+    assert [len(x) for x in _spread([[1, 2], [3]], 0)] == [2, 1]
     course = db.query(Course).first()
     for topic in ("For loops", "While loops"):
         db.add(GeneratedContent(course_id=course.id, catalog_id=course.catalog_id, concept_node_id=topic, concept_name=topic,
@@ -306,7 +309,7 @@ def test_merge_limits_keep_only_the_first_n_of_each_topic(db):
                                 created_by_teacher_id=course.teacher_id, status="PendingReview"))
     db.commit()
     topics = ["For loops", "While loops"]
-    cards = json.loads(db.get(GeneratedContent, merge_flashcards(db, course, course.teacher_id, "D", topics, per_topic=3)).payload_json)["cards"]
+    cards = json.loads(db.get(GeneratedContent, merge_flashcards(db, course, course.teacher_id, "D", topics, total=6)).payload_json)["cards"]
     assert [c["front"] for c in cards] == ["For loops 0", "For loops 1", "For loops 2", "While loops 0", "While loops 1", "While loops 2"]
-    deck = json.loads(db.get(GeneratedContent, merge_slides(db, course, course.teacher_id, "D", topics, per_topic=2)[0]).payload_json)["slides"]
-    assert len(deck) == 4
+    deck = json.loads(db.get(GeneratedContent, merge_slides(db, course, course.teacher_id, "D", topics, total=5)[0]).payload_json)["slides"]
+    assert len(deck) == 5 and deck[0]["title"] == "For loops 0"
