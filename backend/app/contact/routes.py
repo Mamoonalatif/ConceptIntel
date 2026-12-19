@@ -1,7 +1,7 @@
 # Public contact-form endpoint: emails the submitted message to the platform's own mailbox.
 import logging
 
-from fastapi import APIRouter
+from fastapi import APIRouter, BackgroundTasks
 
 from app.config import settings
 from app.email_service import is_configured, send_email
@@ -15,7 +15,7 @@ router = APIRouter(prefix="/contact", tags=["Contact"])
 # POST /contact - no login required; see docstring for the SMTP-not-configured behaviour.
 # UI→API: LandingPage.tsx · "ContactForm" button (handleContactSubmit) → contactService.send
 @router.post("", response_model=ContactMessageResponse)
-def submit_contact_message(payload: ContactMessageCreate):
+def submit_contact_message(payload: ContactMessageCreate, background: BackgroundTasks):
     """Public (no-auth) contact form submission - forwards the message to the
     platform's own configured SMTP_EMAIL via the existing email infrastructure.
     If SMTP isn't configured, this is a best-effort no-op (logged, not errored)
@@ -41,8 +41,10 @@ def submit_contact_message(payload: ContactMessageCreate):
         )
         return ContactMessageResponse(success=True, detail="Message received.")
 
-    sent = send_email(to_email=settings.SMTP_EMAIL, subject=subject, html_body=html_body)
-    if not sent:
-        logger.warning("Contact form email failed to send (from %s <%s>)", payload.name, payload.email)
+    # The SMTP handshake takes seconds, so the email goes out after the reply: the visitor sees "sent" at once.
+    def _deliver() -> None:
+        if not send_email(to_email=settings.SMTP_EMAIL, subject=subject, html_body=html_body):
+            logger.warning("Contact form email failed to send (from %s <%s>)", payload.name, payload.email)
 
+    background.add_task(_deliver)
     return ContactMessageResponse(success=True, detail="Message sent.")
