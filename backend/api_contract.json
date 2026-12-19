@@ -4155,6 +4155,14 @@
       "title": "Difficulty",
       "type": "string"
      },
+     "extra_clo_ids": {
+      "default": [],
+      "items": {
+       "type": "integer"
+      },
+      "title": "Extra Clo Ids",
+      "type": "array"
+     },
      "extra_concept_ids": {
       "default": [],
       "items": {

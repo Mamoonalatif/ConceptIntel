@@ -123,6 +123,8 @@ export interface GenerateContentPayload {
   /** Course Learning Outcome this generated item is meant to support, chosen from
    *  the course catalog's CLO list via the "Link to CLO" dropdown. */
   clo_id?: number | null;
+  /** Assignment only: more outcomes the assignment must cover. */
+  extra_clo_ids?: number[];
   /** Assignment only: how many rubric criteria to draft. Omitted lets the model decide. */
   criteria_count?: number | null;
   /** Slides only: how many slides. */

@@ -217,6 +217,8 @@ class GenerateContentRequest(BaseModel):
     # by the teacher from the course catalog's CLO list (see the "Link to CLO"
     # dropdown). Optional - not every generated item needs an outcome tag.
     clo_id: Optional[int] = None
+    # Assignment only: more outcomes the assignment must cover besides clo_id (the rubric gets criteria for each one).
+    extra_clo_ids: list[int] = []
     # Only used for "assignment" - how many rubric criteria to draft. Optional:
     # unset means the prompt's own default judgement call (3-6, see
     # content_generation/service.py's "assignment" system prompt).

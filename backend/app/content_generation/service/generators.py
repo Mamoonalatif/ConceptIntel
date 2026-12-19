@@ -191,6 +191,7 @@ def generate_assignment(
     source_text: str = "",
     clos: Optional[List[Dict[str, str]]] = None,
     criteria_count: Optional[int] = None,
+    focus_clos: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Drafts a full assignment - brief + grading rubric together - for one
     concept, the same RAG-grounded, teacher-reviewed pattern as every other
@@ -199,6 +200,12 @@ def generate_assignment(
     "create assignment" action (see content_generation/routes.py)."""
     system_prompt = _compose_system_prompt("assignment", difficulty, bool(rag_context), bool(course_outline), language, bool(source_text))
     system_prompt += f"\n\nCourse Learning Outcomes (CLOs) available to tag criteria against:\n{_clo_block(clos or [])}"
+    if focus_clos:
+        system_prompt += (
+            "\n\nTARGET OUTCOMES: the teacher chose these CLOs for this assignment: " + "; ".join(focus_clos) +
+            ". Make the tasks and rubric cover EVERY one of them: each needs at least one task and at least one criterion tagged "
+            "with its exact code. Do not tag criteria with any other CLO."
+        )
     if criteria_count:
         system_prompt += (
             f"\n\nCRITERION COUNT: The teacher asked for exactly {max(1, int(criteria_count))} "

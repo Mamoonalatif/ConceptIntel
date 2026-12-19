@@ -243,8 +243,13 @@ def run_generation_job(job_id: int) -> None:
                     {"code": c.code, "title": c.title}
                     for c in db.query(CLO).filter(CLO.catalog_id == course.catalog_id).order_by(CLO.code.asc()).all()
                 ]
+                wanted = [i for i in [req.get("clo_id"), *(req.get("extra_clo_ids") or [])] if i]
+                focus = [
+                    f"{c.code} - {c.title}"
+                    for c in db.query(CLO).filter(CLO.catalog_id == course.catalog_id, CLO.id.in_(wanted)).order_by(CLO.code.asc()).all()
+                ] if wanted else []
                 result = generation_service.generate_assignment(
-                    concept_name, description, clos=clos, criteria_count=req.get("criteria_count"), **shared
+                    concept_name, description, clos=clos, criteria_count=req.get("criteria_count"), focus_clos=focus, **shared
                 )
                 title = f"Assignment: {subject}"
             elif content_type == "slides":

@@ -44,6 +44,8 @@ def generate_content(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This course has no catalog entry / concept graph yet.")
     if payload.extra_concept_ids:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Several concepts in one item are generated through generate-async.")
+    if payload.extra_clo_ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Several outcomes in one assignment are generated through generate-async.")
     target = _resolve_target_concept(course.catalog_id, payload)
     ensure_groundable(db, course_id, payload, target)  # refuse BEFORE spending quota
     quota.check_and_increment(db, current_teacher.id)

@@ -114,6 +114,8 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
   // from the course catalog's CLO list, empty string means "no link".
   const [clos, setClos] = useState<CLO[]>([]);
   const [selectedCloId, setSelectedCloId] = useState('');
+  // Assignments only: further outcomes the assignment should also cover (the dropdown above is the first one).
+  const [extraCloIds, setExtraCloIds] = useState<number[]>([]);
   // Which CLOs the knowledge graph already ties to each concept (concept id -> CLO ids), so choosing a concept can
   // pre-fill the CLO below. The teacher can still change it, or pick one when the concept has none.
   const [conceptClos, setConceptClos] = useState<Record<string, number[]>>({});
@@ -287,6 +289,7 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
         language,
         source_text: source?.text,
         clo_id: selectedCloId ? Number(selectedCloId) : null,
+        ...(contentType === 'assignment' && extraCloIds.length ? { extra_clo_ids: extraCloIds.filter((i) => String(i) !== selectedCloId) } : {}),
         // Both are question-only concepts, so they are left off entirely for
         // flashcards and study guides rather than sent and ignored.
         ...(contentType === 'mcq' || contentType === 'quiz'
@@ -790,6 +793,25 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
                     ? 'The knowledge graph has no CLO for this concept yet. Choose one from the list.'
                     : 'Tags this item as supporting one Course Learning Outcome, for CLO/PLO attainment reporting.'}
               </p>
+              {contentType === 'assignment' && (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold text-text-secondary mb-1.5">
+                    Also cover these outcomes <span className="text-text-muted font-normal">(tick as many as the assignment needs; the rubric gets criteria for each)</span>
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {clos.filter((c) => String(c.id) !== selectedCloId).map((c) => {
+                      const on = extraCloIds.includes(c.id);
+                      return (
+                        <button key={c.id} type="button" title={c.title}
+                          onClick={() => setExtraCloIds((p) => (on ? p.filter((i) => i !== c.id) : [...p, c.id]))}
+                          className={`text-[11px] font-semibold rounded-full px-2.5 py-1 border transition-all ${on ? 'bg-primary text-white border-primary' : 'bg-surface text-text-secondary border-border hover:border-primary/40'}`}>
+                          {c.code}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {selectedClo && (
                 <div className="flex flex-wrap items-center gap-1.5 mt-2">
                   <span className="text-[11px] text-text-muted">Rolls up to:</span>
