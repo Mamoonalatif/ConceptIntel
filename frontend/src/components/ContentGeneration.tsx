@@ -17,6 +17,7 @@ import { GenerationProgressModal } from './content/GenerationProgressModal';
 // them, so the same study guide showed key terms and worked examples in the library
 // and a bare summary here.
 import { ContentBody } from './content/ContentViewers';
+import { TopicPicker } from './TopicPicker';
 import { apiErrorMessage } from '../lib/apiError';
 import { DIFFICULTIES, badgeClassFor } from '../lib/difficulty';
 
@@ -503,6 +504,8 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
                 </select>
                 <div className="mt-3 rounded-xl border border-dashed border-border p-3 space-y-2">
                   <p className="text-xs font-semibold text-text-secondary">Cover more than one concept in a single item</p>
+                  <TopicPicker concepts={concepts} scheduleDays={scheduleDays} mainId={selectedConceptId} extraIds={extraIds}
+                    onChange={(m, e) => { setSelectedConceptId(m); setExtraIds(e); setDayNote(''); }} />
                   <div className="grid sm:grid-cols-2 gap-2">
                     <select className="input-light w-full text-sm" value="" onChange={(e) => { const v = e.target.value; if (v) { if (!selectedConceptId) setSelectedConceptId(v); else if (v !== selectedConceptId) setExtraIds((c) => (c.includes(v) ? c : [...c, v])); } }}>
                       <option value="">Add another concept…</option>
