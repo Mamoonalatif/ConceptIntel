@@ -92,7 +92,7 @@ export const VivaPanel: React.FC<{ courseId: number; assignmentId: number; sub: 
             </label>
             <p className="text-[11px] text-text-muted flex-1 min-w-[200px]">
               {viva.counted && viva.written_grade != null
-                ? `Written ${Math.round(viva.written_grade * 10) / 10}% + viva → final ${Math.round((sub.grade ?? 0) * 10) / 10}%. `
+                ? `Final grade ${Math.round((sub.grade ?? 0) * 10) / 10} (shown to the student and in reports). Written work alone was ${Math.round(viva.written_grade * 10) / 10}. `
                 : 'Not in the grade yet. '}
               Saving blends it in; 0 keeps the grade as it is (needs the grade approved first).
             </p>

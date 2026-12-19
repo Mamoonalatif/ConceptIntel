@@ -14,6 +14,7 @@ import type {
 } from '../services/api';
 import { useNavigate } from 'react-router-dom';
 import { useAutoRefresh } from '../hooks/useAutoRefresh';
+import { useLiveData } from '../lib/liveSync';
 import { parseUtc } from '../lib/time';
 import { EmptyStateIllustration } from './illustrations';
 
@@ -475,6 +476,12 @@ export const Assignments: React.FC<AssignmentsProps> = ({ courseId, isTeacher, c
 
   // Poll periodically so new assignments/submissions appear without a manual refresh.
   useAutoRefresh(() => fetchItems(true));
+  // Anything saved anywhere (a viva mark, a grade, an approval) refreshes the list, and the open submissions panel, within seconds -
+  // so a student's grade and the teacher's grade never disagree.
+  useLiveData(() => {
+    fetchItems(true);
+    if (isTeacher && expandedId && editingGradeId === null) refreshTeacherView(expandedId).catch(() => {});
+  });
 
   // Clear and close the new-assignment form.
   const resetComposer = () => {
