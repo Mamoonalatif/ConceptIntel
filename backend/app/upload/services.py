@@ -325,6 +325,18 @@ def download_file_from_supabase(ref: str) -> bytes:
     return response.content
 
 
+def signed_supabase_url(ref: str, expires_in: int = 300) -> str:
+    """A short-lived link the browser can open directly, so the bytes go storage -> browser instead of storage -> server -> browser."""
+    bucket, key = _parse_supabase_ref(ref)
+    url = f"{settings.SUPABASE_URL}/storage/v1/object/sign/{bucket}/{key}"
+    with httpx.Client() as client:
+        response = client.post(url, headers=_supabase_headers(), json={"expiresIn": expires_in}, timeout=15.0)
+    if response.status_code != 200:
+        raise Exception(f"Supabase could not sign the link (status {response.status_code})")
+    signed = response.json().get("signedURL") or ""
+    return f"{settings.SUPABASE_URL}/storage/v1{signed}"
+
+
 def delete_file_from_supabase(ref: str) -> None:
     """Deletes a file from Supabase Storage given its 'supabase://bucket/key' reference."""
     if not settings.SUPABASE_URL or not settings.SUPABASE_KEY:

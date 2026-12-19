@@ -88,6 +88,26 @@ def list_course_files(
     return q.all()
 
 
+# GET /files/{id}/link - a short-lived direct link to the file, so opening it does not go through this server.
+# Same access rules as the download. `url` is null when the file is not in Supabase; the client then falls back to GET /files/{id}.
+@router.get("/{id}/link")
+def file_link(id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    file_record = db.query(UploadedFile).filter(UploadedFile.id == id).first()
+    if not file_record:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
+    course = db.query(Course).filter(Course.id == file_record.course_id).first()
+    if course:
+        assert_course_access(db, course, current_user)
+    if current_user.role == "student" and not file_record.visible_to_students:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
+    if not (file_record.file_url or "").startswith("supabase://"):
+        return {"url": None}
+    try:
+        return {"url": signed_supabase_url(file_record.file_url)}
+    except Exception:
+        return {"url": None}
+
+
 # GET /files/{id} - streams a file from S3, Supabase or local disk after an access check.
 @router.get("/{id}")
 def download_file(
