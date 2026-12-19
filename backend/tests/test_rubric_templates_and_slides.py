@@ -38,3 +38,20 @@ def test_slide_request_is_bounded_and_deck_exports():
     texts = [sh.text_frame.text for sh in deck.slides[1].shapes if sh.has_text_frame]
     assert len(deck.slides) == 2 and "Two" in texts and any("b" in t and "c" in t for t in texts)
     assert deck.slides[0].notes_slide.notes_text_frame.text == "n"
+
+
+def test_slide_diagram_is_kept_when_valid_dropped_when_malformed_and_exported():
+    import io
+    from pptx import Presentation
+    from app.content_generation.schemas import SlideOut
+    from app.content_generation.routes.library import build_pptx
+
+    ok = SlideOut(title="Build", bullets=["a"], diagram={"type": "flow", "steps": ["Write", "Compile", "Run"]})
+    table = SlideOut(title="Types", bullets=["b"], diagram={"type": "table", "headers": ["A", "B"], "rows": [["1", "2"]]})
+    bad = SlideOut(title="Bad", bullets=["c"], diagram={"type": "flow", "steps": ["only one"]})
+    ragged = SlideOut(title="Ragged", bullets=["d"], diagram={"type": "table", "headers": ["A", "B"], "rows": [["1"]]})
+    assert ok.diagram and table.diagram and bad.diagram is None and ragged.diagram is None
+    deck = Presentation(io.BytesIO(build_pptx("T", [SlideOut(title="T", bullets=["t"]).model_dump(), ok.model_dump(), table.model_dump()])))
+    assert any(sh.has_table for sh in deck.slides[2].shapes)
+    flow_text = [sh.text_frame.text for sh in deck.slides[1].shapes if sh.has_text_frame]
+    assert "Compile" in flow_text

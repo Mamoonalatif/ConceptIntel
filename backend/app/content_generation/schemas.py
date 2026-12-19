@@ -83,12 +83,40 @@ class StudyGuideOut(BaseModel):
     connections: Optional[str] = None
 
 
+class SlideDiagram(BaseModel):
+    """A small diagram a slide can carry. type "flow": `steps` shown as boxes joined by arrows; type "table": `headers` + `rows`.
+    Anything malformed is dropped (the slide is kept without it) rather than failing the whole deck."""
+    type: str
+    caption: str = ""
+    steps: list[str] = []
+    headers: list[str] = []
+    rows: list[list[str]] = []
+
+
 class SlideOut(BaseModel):
     """One slide of a generated lecture deck."""
     title: str
     bullets: list[str]
     speaker_notes: str = ""
-    visual: str = ""  # a suggestion for a diagram or picture, if one would help
+    visual: str = ""  # a suggestion for a picture the lecturer could add, if one would help
+    diagram: Optional[SlideDiagram] = None  # a flowchart or table drawn on the slide itself
+
+    @field_validator("diagram", mode="before")
+    @classmethod
+    def _tolerant_diagram(cls, v):
+        """Keep only a well-formed, reasonably small diagram; otherwise None."""
+        if not isinstance(v, dict):
+            return None
+        kind = v.get("type")
+        if kind == "flow":
+            steps = [str(x)[:60] for x in (v.get("steps") or []) if str(x).strip()][:6]
+            return {"type": "flow", "caption": str(v.get("caption") or "")[:100], "steps": steps} if len(steps) >= 2 else None
+        if kind == "table":
+            headers = [str(x)[:30] for x in (v.get("headers") or [])][:5]
+            rows = [[str(c)[:50] for c in r][: len(headers)] for r in (v.get("rows") or []) if isinstance(r, list)][:6]
+            ok = len(headers) >= 2 and rows and all(len(r) == len(headers) for r in rows)
+            return {"type": "table", "caption": str(v.get("caption") or "")[:100], "headers": headers, "rows": rows} if ok else None
+        return None
 
 
 class AssignmentLevelOut(BaseModel):

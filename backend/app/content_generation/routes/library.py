@@ -190,6 +190,63 @@ def _bullets(slide, left, top, width, height, bullets, size, color):
     return box
 
 
+def _draw_diagram(slide, d: dict, left, top, width, height):
+    """Draws a flowchart (boxes joined by arrows, top to bottom) or a table inside the given area, as native PowerPoint shapes."""
+    from pptx.util import Pt, Emu
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+    cap = (d.get("caption") or "").strip()
+    if cap:
+        _add_text(slide, left, top, width, Emu(380000), cap, 14, "64748B")
+        top, height = top + Emu(400000), height - Emu(400000)
+    if d.get("type") == "flow":
+        steps = d.get("steps") or []
+        n = len(steps)
+        gap = Emu(260000)
+        box_h = int(min(Emu(760000), (height - gap * (n - 1)) / n))
+        for i, text in enumerate(steps):
+            y = top + i * (box_h + gap)
+            box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left + Emu(300000), y, width - Emu(600000), box_h)
+            box.fill.solid()
+            box.fill.fore_color.rgb = _rgb(TEAL if i % 2 == 0 else NAVY)
+            box.line.fill.background()
+            tf = box.text_frame
+            tf.word_wrap = True
+            tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+            p = tf.paragraphs[0]
+            p.alignment = PP_ALIGN.CENTER
+            r = p.add_run()
+            r.text = text
+            r.font.size, r.font.bold, r.font.name = Pt(16), True, "Calibri"
+            r.font.color.rgb = _rgb("FFFFFF")
+            if i < n - 1:
+                arrow = slide.shapes.add_shape(MSO_SHAPE.DOWN_ARROW, left + width // 2 - Emu(110000), y + box_h + Emu(20000), Emu(220000), gap - Emu(40000))
+                arrow.fill.solid()
+                arrow.fill.fore_color.rgb = _rgb(AMBER)
+                arrow.line.fill.background()
+    elif d.get("type") == "table":
+        headers, rows = d.get("headers") or [], d.get("rows") or []
+        row_h = Emu(480000)
+        tbl = slide.shapes.add_table(len(rows) + 1, len(headers), left, top, width, row_h * (len(rows) + 1)).table
+        for c, h in enumerate(headers):
+            cell = tbl.cell(0, c)
+            cell.text = h
+            cell.fill.solid()
+            cell.fill.fore_color.rgb = _rgb(NAVY)
+            for para in cell.text_frame.paragraphs:
+                for r in para.runs:
+                    r.font.size, r.font.bold, r.font.color.rgb = Pt(14), True, _rgb("FFFFFF")
+        for ri, row in enumerate(rows, start=1):
+            for c, text in enumerate(row):
+                cell = tbl.cell(ri, c)
+                cell.text = text
+                cell.fill.solid()
+                cell.fill.fore_color.rgb = _rgb("F1F5F9" if ri % 2 else "FFFFFF")
+                for para in cell.text_frame.paragraphs:
+                    for r in para.runs:
+                        r.font.size, r.font.color.rgb = Pt(13), _rgb("1E293B")
+
+
 def build_pptx(title: str, slides: list, course_name: str = "", course_code: str = "", label: str = "") -> bytes:
     """A themed PowerPoint file: navy title slide, header band with the (optional) university logo, bulleted body that
     shrinks with the amount of text, and a footer with the course, the week and lecture, and the slide number. Slides are
@@ -232,8 +289,12 @@ def build_pptx(title: str, slides: list, course_name: str = "", course_code: str
             _add_text(slide, Inches(0.6), Inches(0.22), Inches(10.4) if logo else Inches(12.1), Inches(0.9), sl.get("title", ""), 32, "FFFFFF", bold=True)
             if logo:
                 slide.shapes.add_picture(str(logo), W - Inches(1.9), Inches(0.12), height=Inches(1.0))
-            size = _body_size(bullets)
-            _bullets(slide, Inches(0.8), Inches(1.7), Inches(11.7), Inches(5.0), bullets, size, "1E293B")
+            diagram = sl.get("diagram") if isinstance(sl.get("diagram"), dict) else None
+            if diagram:  # bullets on the left, the drawn diagram on the right (real shapes/tables, so it stays editable)
+                _bullets(slide, Inches(0.8), Inches(1.7), Inches(5.9), Inches(5.0), bullets, min(_body_size(bullets), 22), "1E293B")
+                _draw_diagram(slide, diagram, Inches(7.0), Inches(1.6), Inches(5.7), Inches(5.2))
+            else:
+                _bullets(slide, Inches(0.8), Inches(1.7), Inches(11.7), Inches(5.0), bullets, _body_size(bullets), "1E293B")
             rect(slide, Inches(0.6), Inches(6.95), W - Inches(1.2), Emu(12700), "CBD5E1")
             _add_text(slide, Inches(0.6), Inches(7.0), Inches(10), Inches(0.4), footer_text, 12, "64748B")
             _add_text(slide, W - Inches(2.1), Inches(7.0), Inches(1.5), Inches(0.4), f"{i + 1} / {total}", 12, "64748B", align=PP_ALIGN.RIGHT)

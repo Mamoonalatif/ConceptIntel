@@ -940,7 +940,30 @@ export const RubricGrid: React.FC<{ rubric?: { name?: string; criteria?: Array<{
   );
 };
 
-interface Slide { title: string; bullets: string[]; speaker_notes?: string; visual?: string }
+interface SlideDiagram { type: 'flow' | 'table'; caption?: string; steps?: string[]; headers?: string[]; rows?: string[][] }
+interface Slide { title: string; bullets: string[]; speaker_notes?: string; visual?: string; diagram?: SlideDiagram | null }
+
+/** The flowchart or table a slide carries (drawn by the generator, no image involved). */
+const DiagramView: React.FC<{ d: SlideDiagram }> = ({ d }) => (
+  <div className="mt-4">
+    {d.caption && <p className="text-xs text-text-muted mb-2">{d.caption}</p>}
+    {d.type === 'flow' ? (
+      <div className="flex flex-col items-center gap-1 max-w-xs">
+        {(d.steps || []).map((st, k, arr) => (
+          <React.Fragment key={k}>
+            <div className={`w-full text-center text-sm font-semibold text-white rounded-lg px-3 py-2 ${k % 2 ? 'bg-slate-700' : 'bg-teal-600'}`}>{st}</div>
+            {k < arr.length - 1 && <span className="text-amber-500 leading-none">▼</span>}
+          </React.Fragment>
+        ))}
+      </div>
+    ) : (
+      <table className="text-xs border border-border w-full">
+        <thead><tr>{(d.headers || []).map((h, k) => <th key={k} className="bg-slate-700 text-white text-left px-2 py-1">{h}</th>)}</tr></thead>
+        <tbody>{(d.rows || []).map((r, ri) => <tr key={ri} className={ri % 2 ? '' : 'bg-slate-100 dark:bg-slate-800'}>{r.map((c, ci) => <td key={ci} className="px-2 py-1 border-t border-border">{c}</td>)}</tr>)}</tbody>
+      </table>
+    )}
+  </div>
+);
 
 /** A generated lecture deck: slide-by-slide preview with speaker notes, and a PowerPoint download. */
 export const SlidesViewer: React.FC<{ item: GeneratedContentItem; courseId: number }> = ({ item, courseId }) => {
@@ -966,7 +989,8 @@ export const SlidesViewer: React.FC<{ item: GeneratedContentItem; courseId: numb
       <div className="bg-white dark:bg-slate-900 border border-border rounded-xl p-8 min-h-[260px] shadow-sm">
         <h3 className="text-xl font-bold text-text-primary mb-4">{s.title}</h3>
         <ul className="list-disc pl-6 space-y-2 text-sm text-text-primary">{s.bullets.map((b, k) => <li key={k}>{b}</li>)}</ul>
-        {s.visual && <p className="mt-4 text-xs italic text-text-muted">Suggested visual: {s.visual}</p>}
+        {s.diagram && <DiagramView d={s.diagram} />}
+        {s.visual && <p className="mt-4 text-xs italic text-text-muted">Suggested picture to add: {s.visual}</p>}
       </div>
       {s.speaker_notes && <div className="bg-background border border-border rounded-xl p-3"><p className="text-[11px] font-semibold text-text-secondary mb-1">Speaker notes</p><p className="text-xs text-text-secondary">{s.speaker_notes}</p></div>}
       <div className="flex justify-between">

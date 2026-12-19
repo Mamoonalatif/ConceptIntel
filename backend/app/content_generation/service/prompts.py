@@ -102,10 +102,16 @@ Build a deck a lecturer can present as it stands:
   words, never a paragraph, and slides are projected, so write for a big screen. No bullet repeats another slide.
 - The slide titled for the opening slide is shown as a title slide: its bullets appear as a short subtitle block.
 - "speaker_notes": 2-4 sentences the lecturer can say for that slide, including anything too long to put on the slide.
-- "visual": only when a diagram, table or picture would help, say in one sentence what it should show. Otherwise leave "".
+- "diagram": add one ONLY where a picture really teaches better than bullets: a process or sequence (a flowchart), or a
+  comparison (a table). Use it on about one slide in four at most, never on the title slide, and never to repeat the bullets.
+  Two forms:
+  {"type": "flow", "caption": "...", "steps": ["Write source code", "Compile", "Link", "Run"]}   (2-6 short steps, max 5 words each)
+  {"type": "table", "caption": "...", "headers": ["Type", "Holds", "Example"], "rows": [["int", "whole numbers", "42"], ...]}
+  (2-5 columns, 2-6 rows, each cell under 8 words). Otherwise leave it null.
+- "visual": only for a PICTURE you cannot draw (a photo, a screenshot, a circuit): one sentence on what to add. Otherwise "".
 
 Respond ONLY with JSON:
-{"slides": [{"title": "...", "bullets": ["...", "..."], "speaker_notes": "...", "visual": ""}, ...]}""",
+{"slides": [{"title": "...", "bullets": ["...", "..."], "speaker_notes": "...", "diagram": null, "visual": ""}, ...]}""",
 
     "material": """You are a subject-matter expert writing the full, detailed teaching material for
 one specific concept in a university course - the definitive explanation a student
