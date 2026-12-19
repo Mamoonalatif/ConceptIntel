@@ -34,6 +34,56 @@ def _student_facing_submission(sub: AssignmentSubmission) -> SubmissionSummary:
     )
 
 
+_GENERIC_TITLES = ("recap", "check your understanding", "roadmap", "overview", "summary", "agenda")  # slides that list everything
+_STOP = {"the", "a", "an", "of", "to", "for", "and", "in", "on", "with", "is", "are", "use", "using"}
+
+
+def _words(text: str) -> set[str]:
+    """Lower-case key words of a phrase, light-stemmed (trailing 's'), without filler words."""
+    import re
+    return {w.rstrip("s") for w in re.findall(r"[a-z0-9+#]+", (text or "").lower()) if w not in _STOP and len(w) > 1}
+
+
+def _best_slide(slides: list, name: str) -> Optional[int]:
+    """The most specific slide for a concept: its name in a slide TITLE beats a title that holds most of its key words,
+    which beats the name inside bullets (an overview slide that merely lists it); ties go to the more focused slide."""
+    want = _words(name)
+    best, best_key = None, (0, 0, 0)
+    for i, s in enumerate(slides):
+        title = (s.get("title") or "").lower()
+        bullets = " ".join(s.get("bullets") or []).lower()
+        if name in title:
+            tier = 3
+        elif len(want) >= 2 and len(want & _words(title)) / len(want) >= 0.75:
+            tier = 2
+        elif name in bullets and not any(g in title for g in _GENERIC_TITLES):
+            tier = 1
+        else:
+            continue
+        key = (tier, -len(s.get("bullets") or []), -i)
+        if key > best_key:
+            best, best_key = i, key
+    return best if best is not None else _best_slide_for_words(slides, name)
+
+
+def _best_slide_for_words(slides: list, concept_name: str) -> Optional[int]:
+    """Index of the slide whose title+bullets contain most of the concept's key words (at least two, and at least 75%)."""
+    want = _words(concept_name)
+    if len(want) < 2:
+        return None
+    best, best_score = None, 0.0
+    for i, s in enumerate(slides):
+        if any(g in (s.get("title") or "").lower() for g in _GENERIC_TITLES):
+            continue
+        title = _words(s.get("title") or "")
+        have = title | _words(" ".join(s.get("bullets") or []))
+        hit = len(want & have)
+        score = (hit + 0.5 * len(want & title)) / len(want)
+        if hit >= 2 and hit / len(want) >= 0.75 and score > best_score:
+            best, best_score = i, score
+    return best
+
+
 def _concept_feedback(sub: AssignmentSubmission) -> list[dict]:
     """Per-concept result of THIS submission, for the student's feedback panel.
 
@@ -77,9 +127,7 @@ def _concept_feedback(sub: AssignmentSubmission) -> list[dict]:
         for cid, name in names.items():
             if not name:
                 continue
-            at = next((i for i, s in enumerate(slides) if name in (s.get("title") or "").lower()), None)
-            if at is None:
-                at = next((i for i, s in enumerate(slides) if name in " ".join(s.get("bullets") or []).lower()), None)
+            at = _best_slide(slides, name)
             if at is None:
                 continue
             entries = materials.setdefault(cid, [])
