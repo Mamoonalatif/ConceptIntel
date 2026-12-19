@@ -453,6 +453,9 @@ def generate_concept_game(
             logger.warning("Game generation for '%s' using fallback model %s.", concept_name, call_model)
         try:
             started = time.monotonic()
+            # Fireworks silently cuts a NON-streamed reply far below max_tokens (finish_reason=length after ~100 characters), so
+            # its calls are streamed and stitched together; the Gemini path is unchanged.
+            streamed = use_fireworks and model_idx % len(chain) == 0
             response = call_client.chat.completions.create(
                 model=call_model,
                 messages=[
@@ -471,13 +474,27 @@ def generate_concept_game(
                 # on hidden thinking and returns message.content=None, which for a
                 # 16k-token page generation is an expensive way to get nothing.
                 extra_body=call_extra,
+                stream=streamed,
             )
+            if streamed:
+                parts, finish = [], None
+                for chunk in response:
+                    if not chunk.choices:
+                        continue
+                    ch = chunk.choices[0]
+                    if getattr(ch.delta, "content", None):
+                        parts.append(ch.delta.content)
+                    finish = ch.finish_reason or finish
+                raw_content = "".join(parts)
+                finish_reason = finish
+            else:
+                choice = response.choices[0]
+                raw_content = choice.message.content
+                finish_reason = choice.finish_reason
             elapsed = time.monotonic() - started
 
-            choice = response.choices[0]
-            raw_content = choice.message.content
             if not raw_content:
-                raise ValueError(f"Model returned empty content (finish_reason={choice.finish_reason}).")
+                raise ValueError(f"Model returned empty content (finish_reason={finish_reason}).")
 
             data = _lenient_json(raw_content)
             html = (data.get("html") or "").strip()
