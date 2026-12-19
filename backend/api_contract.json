@@ -6029,7 +6029,9 @@
      "kinds": {
       "default": [
        "slides",
-       "notes"
+       "notes",
+       "flashcards",
+       "guides"
       ],
       "items": {
        "type": "string"

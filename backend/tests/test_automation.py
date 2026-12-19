@@ -263,3 +263,30 @@ def test_merge_keeps_every_slide_in_order_and_fits_notes_in_an_hour(db):
     note = json.loads(db.get(LectureNote, merge_notes(db, course, course.teacher_id, "Week 1", "Week 1", topics)).content_json)
     assert len(note["key_points"]) == 8 and len(note["questions"]) == 12
     assert note["activity"]["duration_minutes"] <= 60
+
+
+def test_merge_flashcards_and_study_guides_keep_everything_in_topic_order(db):
+    from app.automation.merge import merge_flashcards, merge_study_guides
+    course = db.query(Course).first()
+    for topic in ("While loops", "For loops"):
+        db.add(GeneratedContent(course_id=course.id, catalog_id=course.catalog_id, concept_node_id=topic, concept_name=topic,
+                                content_type="flashcard", title=f"Flashcards: {topic}",
+                                payload_json=json.dumps({"cards": [{"front": f"{topic} Q1", "back": "a"}, {"front": "Shared Q", "back": "a"}]}),
+                                created_by_teacher_id=course.teacher_id, status="PendingReview"))
+        db.add(GeneratedContent(course_id=course.id, catalog_id=course.catalog_id, concept_node_id=topic, concept_name=topic,
+                                content_type="study_guide", title=f"Study Guide: {topic}",
+                                payload_json=json.dumps({"summary": f"About {topic}", "key_points": [f"{topic} point", "Common point"],
+                                                         "key_terms": [{"term": f"{topic} term", "definition": "d"}], "formulae": [],
+                                                         "worked_example": None, "common_mistakes": ["m"], "connections": None}),
+                                created_by_teacher_id=course.teacher_id, status="PendingReview"))
+    db.commit()
+    topics = ["For loops", "While loops"]
+    cards = json.loads(db.get(GeneratedContent, merge_flashcards(db, course, course.teacher_id, "Week 1 · Day 1", topics)).payload_json)["cards"]
+    assert [c["front"] for c in cards] == ["For loops Q1", "Shared Q", "While loops Q1"]
+    guide = json.loads(db.get(GeneratedContent, merge_study_guides(db, course, course.teacher_id, "Week 1 · Day 1", topics)).payload_json)
+    assert guide["summary"].index("For loops") < guide["summary"].index("While loops")
+    assert guide["key_points"] == ["For loops point", "Common point", "While loops point"]
+    assert len(guide["key_terms"]) == 2 and guide["common_mistakes"] == ["m"]
+    # merged items are never merged again
+    assert merge_flashcards(db, course, course.teacher_id, "Again", topics) is not None
+    assert len(json.loads(db.get(GeneratedContent, merge_flashcards(db, course, course.teacher_id, "Again", topics)).payload_json)["cards"]) == 3

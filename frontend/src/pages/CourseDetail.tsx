@@ -38,6 +38,7 @@ import { FoxSpinner } from '../components/FoxSpinner';
 import { ConceptEvidence } from '../components/ConceptEvidence';
 import PrerequisiteNotes from '../components/PrerequisiteNotes';
 import { ConceptCoverageReport } from '../components/ConceptCoverageReport';
+import { LectureDaysPlanner } from '../components/LectureDaysPlanner';
 
 // The course page's sections. Declared once, outside the component, so the tab bar
 // and the panel conditions can never drift apart. teacherOnly sections are filtered
@@ -171,6 +172,7 @@ const CourseDetail: React.FC = () => {
   const [outlineApproved, setOutlineApproved] = useState(false);
   const [extraTopicEdits, setExtraTopicEdits] = useState<Record<string, { name: string; mergeInto: string }>>({});
   const [showEnrollEdit, setShowEnrollEdit] = useState(false);
+  const [showDays, setShowDays] = useState(false);
   const [enrollEnd, setEnrollEnd] = useState('');
   const [enrollStatus, setEnrollStatus] = useState('Open');
   const [savingEnroll, setSavingEnroll] = useState(false);
@@ -645,6 +647,12 @@ const CourseDetail: React.FC = () => {
                 Schedule
               </Link>
               {isTeacher && (
+                <button onClick={() => setShowDays(true)} className="btn-secondary" title="Set lectures per week, then merge or export the days you pick">
+                  <CalendarDays className="w-4 h-4" />
+                  Lecture days
+                </button>
+              )}
+              {isTeacher && (
                 <button onClick={openEnrollEditor} className="btn-secondary" title="Extend or reopen enrollment at any time">
                   <Users className="w-4 h-4" />
                   Edit enrollment
@@ -661,6 +669,8 @@ const CourseDetail: React.FC = () => {
                 </Link>
               )}
             </div>
+
+            {showDays && <LectureDaysPlanner courseId={course.id} onClose={() => setShowDays(false)} />}
 
             {showEnrollEdit && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" onClick={() => setShowEnrollEdit(false)}>

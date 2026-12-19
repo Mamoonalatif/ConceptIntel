@@ -5,7 +5,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Download, Printer, FileJson, AlertTriangle, Layers,
-  ListChecks, BookOpen, ShieldCheck, ShieldAlert, Users, Eye, Play,
+  ListChecks, BookOpen, ShieldCheck, ShieldAlert, Users, Eye, Play, Check, X, Pencil, Trash2,
 } from 'lucide-react';
 import { contentGenerationService } from '../services/api';
 import type { GeneratedContentItem, ContentAttemptSummary } from '../services/api';
@@ -17,6 +17,7 @@ import { apiErrorMessage } from '../lib/apiError';
 import { EmptyStateIllustration } from '../components/illustrations';
 import { FoxSpinner } from '../components/FoxSpinner';
 import { badgeClassFor } from '../lib/difficulty';
+import { ContentEditor } from '../components/content/ContentEditor';
 
 // Icon shown in the header for each content type.
 const TYPE_ICON: Record<string, React.ElementType> = {
@@ -48,6 +49,22 @@ export const ContentViewerPage: React.FC = () => {
   // Teachers default to the key; the solve view is opt-in so they can walk the paper
   // exactly as a student sees it before publishing.
   const [mode, setMode] = useState<'key' | 'solve'>('key');
+  const [editing, setEditing] = useState(false);
+  const [actionError, setActionError] = useState('');
+
+  const review = async (approve: boolean) => {
+    if (!item) return;
+    setActionError('');
+    try { setItem(await contentGenerationService.review(cId, item.id, approve)); }
+    catch (e) { setActionError(apiErrorMessage(e, 'Could not update this item.')); }
+  };
+  const remove = async () => {
+    if (!item || !window.confirm('Delete this item? This cannot be undone.')) return;
+    try {
+      await contentGenerationService.remove(cId, item.id);
+      if (window.history.length > 1) navigate(-1); else window.close();
+    } catch (e) { setActionError(apiErrorMessage(e, 'Could not delete this item.')); }
+  };
 
   // Fetch the content item from the URL params.
   useEffect(() => {
@@ -105,6 +122,16 @@ export const ContentViewerPage: React.FC = () => {
   }
 
   const Icon = TYPE_ICON[item.content_type] || Layers;
+  // The editor knows flashcards, quizzes and study guides; slide decks and assignment drafts have their own flows.
+  const canEdit = isTeacher && !['assignment', 'slides'].includes(item.content_type);
+
+  if (editing) {
+    return (
+      <div className="min-h-screen bg-background p-4 sm:p-6 max-w-5xl mx-auto">
+        <ContentEditor courseId={cId} item={item} onCancel={() => setEditing(false)} onSaved={(u) => { setItem(u); setEditing(false); }} />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -143,6 +170,22 @@ export const ContentViewerPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {isTeacher && item.content_type !== 'assignment' && (
+              <>
+                {item.status !== 'Approved' && (
+                  <button onClick={() => review(true)} className="btn-primary text-xs px-2.5 py-1.5"><Check className="w-3.5 h-3.5" /> Approve</button>
+                )}
+                {item.status === 'PendingReview' && (
+                  <button onClick={() => review(false)} className="btn-ghost text-xs px-2.5 py-1.5"><X className="w-3.5 h-3.5" /> Reject</button>
+                )}
+              </>
+            )}
+            {canEdit && (
+              <button onClick={() => setEditing(true)} className="btn-ghost text-xs px-2.5 py-1.5"><Pencil className="w-3.5 h-3.5" /> Edit</button>
+            )}
+            {isTeacher && (
+              <button onClick={remove} className="btn-ghost text-xs px-2.5 py-1.5 text-rose-600"><Trash2 className="w-3.5 h-3.5" /> Delete</button>
+            )}
             {isQuiz && isTeacher && (
               <div className="flex rounded-lg border border-border overflow-hidden">
                 {([
@@ -184,6 +227,7 @@ export const ContentViewerPage: React.FC = () => {
         </div>
       </div>
 
+      {actionError && <p className="max-w-5xl mx-auto px-4 sm:px-6 pt-3 text-xs text-rose-500">{actionError}</p>}
       {/* body */}
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         <div className="glass-panel rounded-2xl p-6 border border-border shadow-card">

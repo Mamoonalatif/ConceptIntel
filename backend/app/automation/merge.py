@@ -110,9 +110,78 @@ def merge_notes(db: Session, course, teacher_id: int, heading: str, week_label: 
     return note.id
 
 
+def _sources(db: Session, course, ctype: str, topics: List[str]) -> List[GeneratedContent]:
+    wanted = {t.lower() for t in topics}
+    rows = [
+        g for g in db.query(GeneratedContent).filter(GeneratedContent.course_id == course.id, GeneratedContent.content_type == ctype).all()
+        if g.concept_name.strip().lower() in wanted and not json.loads(g.payload_json or "{}").get("merged_from")
+    ]
+    return _by_topic_order(rows, topics, lambda g: g.concept_name)
+
+
+def _new_item(db: Session, course, teacher_id: int, first, ctype: str, title: str, payload: Dict[str, Any], sources) -> int:
+    item = GeneratedContent(
+        course_id=course.id, catalog_id=course.catalog_id, concept_node_id=first.concept_node_id, concept_name=first.concept_name,
+        content_type=ctype, title=title, payload_json=json.dumps({**payload, "merged_from": [g.id for g in sources]}),
+        difficulty=first.difficulty or "Medium", grounded_excerpts=sum(g.grounded_excerpts or 0 for g in sources),
+        language=first.language or "English", created_by_teacher_id=teacher_id, status="PendingReview",
+    )
+    db.add(item)
+    db.commit()
+    return item.id
+
+
+def merge_flashcards(db: Session, course, teacher_id: int, heading: str, topics: List[str]) -> Optional[int]:
+    """One flashcard set for the day: every card kept, in topic order (an exact repeat of a front is dropped)."""
+    sources = _sources(db, course, "flashcard", topics)
+    if not sources:
+        return None
+    cards, seen = [], set()
+    for g in sources:
+        for c in json.loads(g.payload_json or "{}").get("cards") or []:
+            key = (c.get("front") or "").strip().lower()
+            if key and key not in seen:
+                seen.add(key)
+                cards.append(c)
+    return _new_item(db, course, teacher_id, sources[0], "flashcard", f"Flashcards: {heading}", {"cards": cards}, sources)
+
+
+def merge_study_guides(db: Session, course, teacher_id: int, heading: str, topics: List[str]) -> Optional[int]:
+    """One study guide for the day. Each topic's summary, worked example and connections are kept under the topic's name;
+    key points, terms, formulae and common mistakes are joined into single lists (repeats dropped)."""
+    sources = _sources(db, course, "study_guide", topics)
+    if not sources:
+        return None
+    pays = [(g, json.loads(g.payload_json or "{}")) for g in sources]
+
+    def joined(field: str) -> Optional[str]:
+        parts = [f"{g.concept_name}\n{p[field].strip()}" for g, p in pays if (p.get(field) or "").strip()]
+        return "\n\n".join(parts) or None
+
+    def merged_list(field: str, key=lambda x: str(x).strip().lower()) -> List[Any]:
+        out, seen = [], set()
+        for _, p in pays:
+            for x in p.get(field) or []:
+                if key(x) not in seen:
+                    seen.add(key(x))
+                    out.append(x)
+        return out
+
+    payload = {
+        "summary": joined("summary") or "",
+        "key_points": merged_list("key_points"),
+        "key_terms": merged_list("key_terms", key=lambda t: str(t.get("term", "")).strip().lower()),
+        "formulae": merged_list("formulae"),
+        "worked_example": joined("worked_example"),
+        "common_mistakes": merged_list("common_mistakes"),
+        "connections": joined("connections"),
+    }
+    return _new_item(db, course, teacher_id, sources[0], "study_guide", f"Study Guide: {heading}", payload, sources)
+
+
 def auto_merge_days(db: Session, course, per_week: int) -> Dict[str, int]:
     """The auto rule: once every topic of a day has its slides (or notes), merge them into one item - once per day."""
-    made = {"slides": 0, "notes": 0}
+    made = {"slides": 0, "notes": 0, "flashcards": 0, "guides": 0}
     for d in schedule_days(db, course.id, per_week):
         topics, heading = d["topics"], d["heading"]
         deck_topics = {g.concept_name.strip().lower() for g in db.query(GeneratedContent).filter(
@@ -127,4 +196,13 @@ def auto_merge_days(db: Session, course, per_week: int) -> Dict[str, int]:
         has_note = db.query(LectureNote.id).filter(LectureNote.course_id == course.id, LectureNote.topic_name == heading).first()
         if not has_note and all(t.lower() in note_topics for t in topics) and merge_notes(db, course, course.teacher_id, heading, d["week_label"], topics):
             made["notes"] += 1
+        for ctype, label, fn, key in (("flashcard", "Flashcards", merge_flashcards, "flashcards"), ("study_guide", "Study Guide", merge_study_guides, "guides")):
+            have = {g.concept_name.strip().lower() for g in db.query(GeneratedContent).filter(
+                GeneratedContent.course_id == course.id, GeneratedContent.content_type == ctype).all()
+                if not json.loads(g.payload_json or "{}").get("merged_from")}
+            done = db.query(GeneratedContent.id).filter(
+                GeneratedContent.course_id == course.id, GeneratedContent.content_type == ctype,
+                GeneratedContent.title == f"{label}: {heading}").first()
+            if not done and all(t.lower() in have for t in topics) and fn(db, course, course.teacher_id, heading, topics):
+                made[key] += 1
     return made

@@ -2,7 +2,7 @@
 // Teachers: toggle/configure the daily auto-generation, run it now, then review/edit/approve notes and export
 // them as Word or print/PDF. Students: approved notes only, read-only, with the same exports.
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, Download, Pencil, Play, Printer, Save, Trash2, X } from 'lucide-react';
+import { Check, Download, Play } from 'lucide-react';
 import api, { contentGenerationService } from '../../services/api';
 import type { GeneratedContentItem } from '../../services/api';
 import { apiErrorMessage } from '../../lib/apiError';
@@ -25,7 +25,7 @@ const KIND_LABEL: Record<string, string> = {
 
 // One row of a day's box: either a lecture note or a generated item, with the same few fields.
 interface PlanRow { key: string; kind: string; title: string; topic: string; status: string; id: number; isNote: boolean; merged: boolean; sort: number }
-interface PlanDay { key: string; heading: string; weekLabel: string; order: number; topics: string[]; rows: PlanRow[] }
+interface PlanDay { key: string; heading: string; weekLabel: string; order: number; topics: string[]; rows: PlanRow[]; separate: number }
 interface ApiDay { key: string; heading: string; week_label: string; day: number; topics: string[] }
 const KIND_ORDER = ['note', 'slides', 'study_guide', 'flashcard', 'mcq', 'quiz', 'assignment'];
 
@@ -34,27 +34,6 @@ const STATUS_TINT: Record<string, string> = {
   Approved: 'text-emerald-600 bg-emerald-50 border-emerald-200',
   PendingReview: 'text-amber-600 bg-amber-50 border-amber-200',
   Rejected: 'text-rose-600 bg-rose-50 border-rose-200',
-};
-
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-// Opens a clean print view (Save as PDF from the browser's print dialog).
-const printNote = (n: Note) => {
-  const w = window.open('', '_blank');
-  if (!w) return;
-  const c = n.content;
-  w.document.write(`<html><head><title>${esc(n.title)}</title><style>
-    body{font-family:Calibri,Arial,sans-serif;max-width:760px;margin:32px auto;line-height:1.5;color:#111}
-    h1{font-size:24px}h2{font-size:16px;margin-top:22px;border-bottom:1px solid #ccc;padding-bottom:3px}
-  </style></head><body><h1>${esc(n.title)}</h1><p>${esc(n.week_label || '')}</p>
-  <h2>Key points</h2><ul>${c.key_points.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>
-  <h2>Course learning outcomes covered</h2><p>${c.clo_codes.length ? esc(c.clo_codes.join(', ')) : 'None specified.'}</p>
-  <h2>Suggested in-class activity</h2><p><b>${esc(c.activity.title)}</b> (${c.activity.duration_minutes} min)</p><p>${esc(c.activity.description)}</p>
-  <h2>Questions to ask students</h2><ol>${c.questions.map((q) => `<li>${esc(q)}</li>`).join('')}</ol>
-  </body></html>`);
-  w.document.close();
-  w.focus();
-  w.print();
 };
 
 interface Props { courseId: number; canManage: boolean }
@@ -71,11 +50,11 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
   const [apiDays, setApiDays] = useState<ApiDay[]>([]);
   const [decks, setDecks] = useState<Record<string, number>>({});
   const [merging, setMerging] = useState('');
+  // Days whose separate (pre-merge) items are shown again.
+  const [showSeparate, setShowSeparate] = useState<Set<string>>(new Set());
   // Slide decks ticked for export (by item id); a day with none ticked exports all of its decks.
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const togglePick = (id: number) => setPicked((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const [editing, setEditing] = useState<number | null>(null);
-  const [draft, setDraft] = useState<{ title: string; content: NoteContent } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -129,43 +108,11 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
     }
   };
 
-  const review = async (id: number, approve: boolean) => {
-    try { await api.post(`${base}/lecture-notes/${id}/review`, { approve }); await load(); }
-    catch (e) { setError(apiErrorMessage(e, 'Could not update the notes.')); }
-  };
-
-  const remove = async (id: number) => {
-    if (!window.confirm('Delete these lecture notes?')) return;
-    try { await api.delete(`${base}/lecture-notes/${id}`); await load(); }
-    catch (e) { setError(apiErrorMessage(e, 'Could not delete.')); }
-  };
-
-  const downloadDocx = async (n: Note) => {
-    try {
-      const r = await api.get(`${base}/lecture-notes/${n.id}/docx`, { responseType: 'blob' });
-      const url = URL.createObjectURL(r.data);
-      const a = document.createElement('a');
-      a.href = url; a.download = `${n.title}.docx`; a.click();
-      URL.revokeObjectURL(url);
-    } catch (e) { setError(apiErrorMessage(e, 'Download failed.')); }
-  };
-
-  const startEdit = (n: Note) => { setEditing(n.id); setDraft({ title: n.title, content: structuredClone(n.content) }); };
-  const saveEdit = async () => {
-    if (!draft || editing == null) return;
-    const lines = (xs: string[]) => xs.map((x) => x.trim()).filter(Boolean);
-    const content = { ...draft.content, key_points: lines(draft.content.key_points), questions: lines(draft.content.questions) };
-    try {
-      await api.patch(`${base}/lecture-notes/${editing}`, { title: draft.title, content });
-      setEditing(null); setDraft(null); await load();
-    } catch (e) { setError(apiErrorMessage(e, 'Could not save your edits (need at least one key point and question).')); }
-  };
-
   // ── Day-by-day plan: everything prepared for one topic in one box, approved in one click ──
   // The days come from the schedule (computed on the server, in teaching order); every generated item is dropped into the day
   // its topic belongs to, and listed in that day's topic order.
   const days: PlanDay[] = (() => {
-    const out: PlanDay[] = apiDays.map((d, i) => ({ key: d.key, heading: d.heading, weekLabel: d.week_label, order: i, topics: d.topics, rows: [] }));
+    const out: PlanDay[] = apiDays.map((d, i) => ({ key: d.key, heading: d.heading, weekLabel: d.week_label, order: i, topics: d.topics, rows: [], separate: 0 }));
     const byTopic = new Map<string, PlanDay>();
     const byHeading = new Map<string, PlanDay>();
     out.forEach((d) => { byHeading.set(d.heading.toLowerCase(), d); d.topics.forEach((t) => byTopic.set(t.toLowerCase(), d)); });
@@ -173,7 +120,7 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
     const place = (topic: string) => {
       const hit = byHeading.get(topic.trim().toLowerCase()) || byTopic.get(topic.trim().toLowerCase());
       if (hit) return hit;
-      if (!other) { other = { key: 'other', heading: 'Not in the schedule', weekLabel: '', order: 9999, topics: [], rows: [] }; out.push(other); }
+      if (!other) { other = { key: 'other', heading: 'Not in the schedule', weekLabel: '', order: 9999, topics: [], rows: [], separate: 0 }; out.push(other); }
       if (!other.topics.includes(topic)) other.topics.push(topic);
       return other;
     };
@@ -192,7 +139,17 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
       const merged = !!(i.payload && i.payload.merged_from);
       d.rows.push({ key: `c${i.id}`, kind: i.content_type, title: i.title, topic: i.concept_name, status: i.status, id: i.id, isNote: false, merged, sort: rank(d, i.concept_name, i.content_type, merged) });
     });
-    out.forEach((d) => d.rows.sort((x, y) => x.sort - y.sort));
+    // Once a day is merged, the box shows only the merged items; the separate ones it was built from are tucked away
+    // (still there, and one click on "Show the separate items" brings them back).
+    const mergedFrom = new Set<number>();
+    items.forEach((i) => { ((i.payload && i.payload.merged_from) || []).forEach((id: number) => mergedFrom.add(id)); });
+    out.forEach((d) => {
+      const noteMerged = d.rows.some((r) => r.isNote && r.merged);
+      const isSeparate = (r: PlanRow) => (r.isNote ? noteMerged && !r.merged : !r.merged && mergedFrom.has(r.id));
+      d.separate = d.rows.filter(isSeparate).length;
+      d.rows = d.rows.filter((r) => showSeparate.has(d.key) || !isSeparate(r));
+      d.rows.sort((x, y) => x.sort - y.sort);
+    });
     return out.filter((d) => d.rows.length > 0).sort((x, y) => x.order - y.order);
   })();
 
@@ -345,7 +302,12 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
                         <Download className="w-3.5 h-3.5" /> Export slides (.pptx)
                       </button>
                     )}
-                    <span className="text-text-muted">Slides are joined unchanged in topic order; notes are joined into one lecture that fits 60 minutes.</span>
+                    {d.separate > 0 && (
+                      <button className="text-primary hover:underline" onClick={() => setShowSeparate((p) => { const n = new Set(p); n.has(d.key) ? n.delete(d.key) : n.add(d.key); return n; })}>
+                        {showSeparate.has(d.key) ? 'Hide the separate items' : `Show the ${d.separate} separate items`}
+                      </button>
+                    )}
+                    <span className="text-text-muted">Merge this day joins this day's slides, lecture notes, study guides and flashcards into one item each (topic order, nothing rewritten, no AI). Notes are fitted to 60 minutes.</span>
                   </div>
                 )}
                 <ul className="mt-3 divide-y divide-border">
@@ -377,80 +339,6 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
         </p>
       )}
 
-      {notes.map((n) => {
-        const isEditing = editing === n.id && draft;
-        const c = isEditing ? draft!.content : n.content;
-        return (
-          <div key={n.id} className="card p-4 space-y-3">
-            <div className="flex items-start justify-between gap-3 flex-wrap">
-              <div className="min-w-0">
-                {isEditing
-                  ? <input className="input font-semibold" value={draft!.title} onChange={(e) => setDraft({ ...draft!, title: e.target.value })} />
-                  : <h3 className="font-semibold text-text-primary">{n.title}</h3>}
-                <p className="text-xs text-text-secondary">
-                  {n.week_label ? `${n.week_label} · ` : ''}{n.grounded_excerpts > 0 ? `grounded in ${n.grounded_excerpts} excerpts` : 'ungrounded'}
-                  {n.generated_by_ai ? ' · AI draft' : ' · edited'}
-                </p>
-              </div>
-              <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${STATUS_TINT[n.status] || ''}`}>
-                {n.status === 'PendingReview' ? 'Pending review' : n.status}
-              </span>
-            </div>
-
-            <div className="grid md:grid-cols-2 gap-4 text-sm">
-              <div>
-                <h4 className="font-semibold mb-1">Key points</h4>
-                {isEditing
-                  ? <textarea className="input w-full" rows={6} value={c.key_points.join('\n')}
-                      onChange={(e) => setDraft({ ...draft!, content: { ...c, key_points: e.target.value.split('\n') } })} />
-                  : <ul className="list-disc pl-5 space-y-0.5">{c.key_points.map((p, i) => <li key={i}>{p}</li>)}</ul>}
-                <h4 className="font-semibold mt-3 mb-1">CLOs covered</h4>
-                <p>{c.clo_codes.length ? c.clo_codes.join(', ') : 'None specified'}</p>
-              </div>
-              <div>
-                <h4 className="font-semibold mb-1">In-class activity</h4>
-                {isEditing ? (
-                  <div className="space-y-1">
-                    <input className="input w-full" value={c.activity.title}
-                      onChange={(e) => setDraft({ ...draft!, content: { ...c, activity: { ...c.activity, title: e.target.value } } })} />
-                    <textarea className="input w-full" rows={3} value={c.activity.description}
-                      onChange={(e) => setDraft({ ...draft!, content: { ...c, activity: { ...c.activity, description: e.target.value } } })} />
-                  </div>
-                ) : (
-                  <p><b>{c.activity.title}</b> ({c.activity.duration_minutes} min) – {c.activity.description}</p>
-                )}
-                <h4 className="font-semibold mt-3 mb-1">Questions to ask students</h4>
-                {isEditing
-                  ? <textarea className="input w-full" rows={7} value={c.questions.join('\n')}
-                      onChange={(e) => setDraft({ ...draft!, content: { ...c, questions: e.target.value.split('\n') } })} />
-                  : <ol className="list-decimal pl-5 space-y-0.5">{c.questions.map((q, i) => <li key={i}>{q}</li>)}</ol>}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-2 pt-1">
-              {isEditing ? (
-                <>
-                  <button className="btn-primary text-xs px-3 py-1.5" onClick={saveEdit}><Save className="w-3.5 h-3.5" /> Save</button>
-                  <button className="btn-ghost text-xs px-3 py-1.5" onClick={() => { setEditing(null); setDraft(null); }}>Cancel</button>
-                </>
-              ) : (
-                <>
-                  {canManage && n.status !== 'Approved' && (
-                    <button className="btn-primary text-xs px-3 py-1.5" onClick={() => review(n.id, true)}><Check className="w-3.5 h-3.5" /> Approve</button>
-                  )}
-                  {canManage && n.status === 'PendingReview' && (
-                    <button className="btn-ghost text-xs px-3 py-1.5" onClick={() => review(n.id, false)}><X className="w-3.5 h-3.5" /> Reject</button>
-                  )}
-                  {canManage && <button className="btn-ghost text-xs px-3 py-1.5" onClick={() => startEdit(n)}><Pencil className="w-3.5 h-3.5" /> Edit</button>}
-                  <button className="btn-ghost text-xs px-3 py-1.5" onClick={() => downloadDocx(n)}><Download className="w-3.5 h-3.5" /> Word</button>
-                  <button className="btn-ghost text-xs px-3 py-1.5" onClick={() => printNote(n)}><Printer className="w-3.5 h-3.5" /> Print / PDF</button>
-                  {canManage && <button className="btn-ghost text-xs px-3 py-1.5 text-rose-600" onClick={() => remove(n.id)}><Trash2 className="w-3.5 h-3.5" /> Delete</button>}
-                </>
-              )}
-            </div>
-          </div>
-        );
-      })}
     </div>
   );
 };

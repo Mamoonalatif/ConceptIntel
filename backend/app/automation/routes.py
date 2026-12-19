@@ -175,7 +175,7 @@ class MergeIn(BaseModel):
     heading: str
     week_label: Optional[str] = None
     topics: List[str]
-    kinds: List[str] = ["slides", "notes"]
+    kinds: List[str] = ["slides", "notes", "flashcards", "guides"]
     decks: int = 1
     max_minutes: int = 60
 
@@ -191,13 +191,17 @@ def list_days(course_id: int, db: Session = Depends(get_db), teacher: User = Dep
 @router.post("/course/{course_id}/merge-day")
 def merge_day(course_id: int, body: MergeIn, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
     """Joins a day's generated slides and/or lecture notes into one item each, with no AI call. Sources stay as they are."""
-    from app.automation.merge import merge_slides, merge_notes
+    from app.automation.merge import merge_slides, merge_notes, merge_flashcards, merge_study_guides
     course = _owned_course(db, course_id, teacher)
-    out = {"slides": [], "notes": None}
+    out = {"slides": [], "notes": None, "flashcards": None, "guides": None}
     if "slides" in body.kinds:
         out["slides"] = merge_slides(db, course, teacher.id, body.heading, body.topics, max(1, body.decks))
     if "notes" in body.kinds:
         out["notes"] = merge_notes(db, course, teacher.id, body.heading, body.week_label, body.topics, max(10, min(body.max_minutes, 240)))
-    if not out["slides"] and not out["notes"]:
-        raise HTTPException(status_code=400, detail="There are no slides or lecture notes for this day to merge yet.")
+    if "flashcards" in body.kinds:
+        out["flashcards"] = merge_flashcards(db, course, teacher.id, body.heading, body.topics)
+    if "guides" in body.kinds:
+        out["guides"] = merge_study_guides(db, course, teacher.id, body.heading, body.topics)
+    if not (out["slides"] or out["notes"] or out["flashcards"] or out["guides"]):
+        raise HTTPException(status_code=400, detail="There is nothing for this day to merge yet.")
     return out
