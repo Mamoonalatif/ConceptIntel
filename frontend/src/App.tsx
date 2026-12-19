@@ -39,6 +39,9 @@ const ContentViewerPage = React.lazy(() => import('./pages/ContentViewerPage'));
 import NotFoundPage from './pages/NotFoundPage';
 import { FoxSpinner } from './components/FoxSpinner';
 import { defaultDashboardFor } from './lib/roleNav';
+import { installPrefetch } from './lib/prefetch';
+
+installPrefetch(); // load a page's code as soon as a link to it is pointed at
 
 // Shared React Query client (server-state cache) for the whole app.
 const queryClient = new QueryClient();

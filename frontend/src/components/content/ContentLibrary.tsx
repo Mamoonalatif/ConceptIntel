@@ -168,11 +168,14 @@ export const ContentLibrary: React.FC<ContentLibraryProps> = ({ courseId, canMan
   const allVisibleSelected = filtered.length > 0 && filtered.every((i) => selected.has(i.id));
 
   // Approves or rejects one item on the server and updates it in the list.
+  // Optimistic: the card changes the instant it is clicked and the server confirms in the background; if the server refuses, it rolls back.
   const review = async (item: GeneratedContentItem, approve: boolean) => {
+    setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, status: approve ? 'Approved' : 'Rejected' } : i)));
     try {
       const updated = await contentGenerationService.review(courseId, item.id, approve);
       setItems((prev) => prev.map((i) => (i.id === item.id ? updated : i)));
     } catch (err) {
+      setItems((prev) => prev.map((i) => (i.id === item.id ? item : i)));
       setError(apiErrorMessage(err, 'Could not save your review decision.'));
     }
   };
@@ -180,10 +183,12 @@ export const ContentLibrary: React.FC<ContentLibraryProps> = ({ courseId, canMan
   // Deletes one item after a confirmation prompt.
   const remove = async (item: GeneratedContentItem) => {
     if (!window.confirm(`Delete "${item.title}"? This cannot be undone.`)) return;
+    const before = items;
+    setItems((prev) => prev.filter((i) => i.id !== item.id)); // gone at once; put back if the server refuses
     try {
       await contentGenerationService.remove(courseId, item.id);
-      setItems((prev) => prev.filter((i) => i.id !== item.id));
     } catch (err) {
+      setItems(before);
       setError(apiErrorMessage(err, 'Could not delete this item.'));
     }
   };
