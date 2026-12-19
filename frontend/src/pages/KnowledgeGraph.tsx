@@ -63,6 +63,23 @@ const RELATION_STYLES: Record<ConceptRelationType, { label: string; color: strin
   APPLIED_IN: { label: 'applied in', color: '#2563eb' },
 };
 
+// Same colours as the downloaded picture (lib/graphExport.ts). Drawn inside the node's label: the app-wide
+// .react-flow__node-default rule strips any background/border put on the node itself.
+const CIRCLE_COLORS: Record<string, { fill: string; stroke: string; text: string }> = {
+  easy: { fill: '#6ee7b7', stroke: '#10b981', text: '#022c22' },
+  medium: { fill: '#fcd34d', stroke: '#f59e0b', text: '#451a03' },
+  hard: { fill: '#fda4af', stroke: '#f43f5e', text: '#4c0519' },
+};
+const circleFor = (difficulty: string, size: number, content: React.ReactNode, c?: { fill: string; stroke: string; text: string }) => {
+  const col = c ?? CIRCLE_COLORS[(difficulty || '').toLowerCase()] ?? CIRCLE_COLORS.medium;
+  return (
+    <div style={{
+      width: size, height: size, borderRadius: '50%', background: col.fill, border: `4px solid ${col.stroke}`, color: col.text,
+      display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 2px 6px rgba(15,23,42,0.18)',
+    }}>{content}</div>
+  );
+};
+
 const getDifficultyStyles = (difficulty: string) => {
   switch (difficulty.toLowerCase()) {
     case 'easy':   return { border: 'border-emerald-400', badge: 'badge-easy',   glow: 'shadow-emerald-100', fill: 'bg-emerald-300 border-emerald-500 text-emerald-950' };
@@ -269,18 +286,17 @@ const KnowledgeGraphInner: React.FC = () => {
       setConcepts(data.nodes);
 
       const flowNodes: Node[] = data.nodes.map((concept: any) => {
-        const styles = getDifficultyStyles(concept.difficulty);
         return {
           id: concept.id,
           data: {
             // Concept name only - difficulty is carried by the circle's own color,
             // everything else (description, difficulty label) lives in the click
             // popup below, not on the node itself.
-            label: (
-              <span className="text-[12px] font-bold leading-tight line-clamp-2 text-center px-1">
+            label: circleFor(concept.difficulty, 112, (
+              <span className="text-[12px] font-bold leading-tight line-clamp-3 text-center px-2">
                 {concept.name}
               </span>
-            ),
+            )),
             concept,
           },
           type: 'default',
@@ -290,7 +306,8 @@ const KnowledgeGraphInner: React.FC = () => {
           // depends on it) and incoming prerequisite links arrive at the top.
           sourcePosition: Position.Bottom,
           targetPosition: Position.Top,
-          className: `flex items-center justify-center w-28 h-28 rounded-full border-4 ${styles.fill} shadow-md ${styles.glow} hover:shadow-lg hover:scale-[1.05] transition-all cursor-pointer`,
+          style: { width: 112, height: 112 },
+          className: 'rounded-full hover:scale-[1.05] transition-all cursor-pointer',
         };
       });
 
@@ -303,7 +320,10 @@ const KnowledgeGraphInner: React.FC = () => {
         // through unrelated nodes - the main source of the clutter. Curves leave
         // each node vertically and bend toward their target, so links that span
         // distant rows bow around what's between them instead of slicing through.
-        type: 'default',
+        // Straight, thin and grey like the downloaded skill-tree picture; the colour/width come from the
+        // .concept-edge rule in index.css (the app-wide edge rule would otherwise paint them thick orange).
+        type: 'straight',
+        className: 'concept-edge',
         animated: false,
         // markerStart (not markerEnd): the arrowhead sits at the SOURCE end of the
         // line - the prerequisite concept - pointing back up at it, since that's
@@ -323,17 +343,18 @@ const KnowledgeGraphInner: React.FC = () => {
       if (topConcepts.length > 1) {
         flowNodes.push({
           id: COURSE_ROOT_ID,
-          data: { label: <span className="text-[13px] font-bold leading-tight text-center px-2 text-white">{courseData.name}</span> },
+          data: { label: circleFor('', 128, <span className="text-[13px] font-bold leading-tight text-center px-2">{courseData.name}</span>, { fill: '#6366f1', stroke: '#4338ca', text: '#ffffff' }) },
           type: 'default',
           position: { x: 0, y: 0 },
           sourcePosition: Position.Bottom,
           targetPosition: Position.Top,
           draggable: false,
           connectable: false,
-          className: 'flex items-center justify-center w-32 h-32 rounded-full border-4 bg-indigo-500 border-indigo-700 shadow-md',
+          style: { width: 128, height: 128 },
+          className: 'rounded-full',
         });
         topConcepts.forEach((n) => flowEdges.push({
-          id: `${COURSE_ROOT_ID}->${n.id}`, source: COURSE_ROOT_ID, target: n.id, type: 'default', animated: false,
+          id: `${COURSE_ROOT_ID}->${n.id}`, source: COURSE_ROOT_ID, target: n.id, type: 'straight', className: 'root-edge', animated: false,
           style: { strokeWidth: 1, stroke: '#6366f1', strokeOpacity: 0.35, strokeDasharray: '3 4' },
         }));
       }

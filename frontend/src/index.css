@@ -284,6 +284,18 @@
   stroke-width: 2.5 !important;
 }
 
+.react-flow__edge.concept-edge .react-flow__edge-path {
+  stroke: #94a3b8 !important;
+  stroke-width: 1.25px !important;
+  stroke-opacity: 0.65;
+}
+.react-flow__edge.root-edge .react-flow__edge-path {
+  stroke: #6366f1 !important;
+  stroke-width: 1px !important;
+  stroke-opacity: 0.35;
+  stroke-dasharray: 3 4;
+}
+
 .react-flow__edge-path:hover {
   stroke: rgb(var(--primary-light) / 0.95) !important;
 }
