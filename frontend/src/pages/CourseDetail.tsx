@@ -39,15 +39,17 @@ import { ConceptEvidence } from '../components/ConceptEvidence';
 import PrerequisiteNotes from '../components/PrerequisiteNotes';
 import { ConceptCoverageReport } from '../components/ConceptCoverageReport';
 import { LectureDaysPlanner } from '../components/LectureDaysPlanner';
+import { LessonsPanel } from '../components/LessonsPanel';
 
 // The course page's sections. Declared once, outside the component, so the tab bar
 // and the panel conditions can never drift apart. teacherOnly sections are filtered
 // out for students rather than rendered empty - a student has no upload pipeline,
 // no coordinator submission log and no class roster to look at.
-type SectionKey = 'stream' | 'classwork' | 'study' | 'materials' | 'graph' | 'progress' | 'people';
+type SectionKey = 'stream' | 'lessons' | 'classwork' | 'study' | 'materials' | 'graph' | 'progress' | 'people';
 
 const ALL_SECTIONS: { key: SectionKey; label: string; icon: LucideIcon; teacherOnly?: boolean }[] = [
   { key: 'stream', label: 'Stream', icon: MessageSquare },
+  { key: 'lessons', label: 'Lessons', icon: BookOpen },
   { key: 'classwork', label: 'Classwork', icon: ClipboardList },
   { key: 'study', label: 'Study material', icon: Sparkles },
   { key: 'materials', label: 'Files & search', icon: FileText },
@@ -753,6 +755,15 @@ const CourseDetail: React.FC = () => {
           <div className="space-y-6">
             {/* Class Stream - Google Classroom-style announcements feed */}
             <ClassStream courseId={idNum} isTeacher={isTeacher} onOpenSection={(k) => setActiveSection(k as SectionKey)} />
+          </div>
+        )}
+
+        {activeSection === 'lessons' && (
+          <div className="space-y-4">
+            <p className="text-sm text-text-secondary">
+              {isTeacher ? 'This is what students see: approved material only, week by week.' : 'Your course, week by week. Open a day to read its lecture notes, slides, study guide and flashcards.'}
+            </p>
+            <LessonsPanel courseId={idNum} />
           </div>
         )}
 

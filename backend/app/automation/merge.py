@@ -235,3 +235,49 @@ def auto_merge_days(db: Session, course, per_week: int) -> Dict[str, int]:
             if not done and all(t.lower() in have for t in topics) and fn(db, course, course.teacher_id, heading, topics):
                 made[key] += 1
     return made
+
+
+KIND_LABELS = {"note": "Lecture notes", "slides": "Slides", "study_guide": "Study guide", "flashcard": "Flashcards", "quiz": "Quiz", "mcq": "Practice questions"}
+LESSON_KINDS = ("slides", "study_guide", "flashcard", "quiz", "mcq")
+
+
+def lessons(db: Session, course_id: int, per_week: int) -> List[Dict[str, Any]]:
+    """What students may open, week by week and day by day, exactly as the schedule orders it. Only APPROVED material is
+    included. Where a day has a merged item of a kind, the merged one is shown instead of that kind's separate items.
+    Each week and day carries a plain summary (counts and topics): built from the data, no AI."""
+    schedule = db.query(CourseSchedule).filter(CourseSchedule.course_id == course_id).first()
+    if not schedule:
+        return []
+    content = db.query(GeneratedContent).filter(
+        GeneratedContent.course_id == course_id, GeneratedContent.status == "Approved", GeneratedContent.content_type.in_(LESSON_KINDS)).all()
+    notes = db.query(LectureNote).filter(LectureNote.course_id == course_id, LectureNote.status == "Approved").all()
+    days = schedule_days(db, course_id, per_week)
+    weeks: List[Dict[str, Any]] = []
+    for w, sess in enumerate(schedule.sessions):
+        label = sess.week_label or f"Week {w + 1}"
+        week = {"week_label": label, "title": sess.title or "", "days": [], "topic_count": 0}
+        for d in [x for x in days if x["week_label"] == label]:
+            wanted = {t.lower() for t in d["topics"]}
+            rows: List[Dict[str, Any]] = []
+            for kind, pool in (("note", notes), ("slides", None), ("study_guide", None), ("flashcard", None), ("quiz", None), ("mcq", None)):
+                if kind == "note":
+                    mine = [n for n in pool if n.topic_name.strip().lower() in wanted or n.topic_name == d["heading"]]
+                    merged = [n for n in mine if n.topic_name == d["heading"]]
+                    show = merged or _by_topic_order(mine, d["topics"], lambda n: n.topic_name)
+                    rows += [{"kind": "note", "id": n.id, "title": n.title, "topic": n.topic_name, "merged": n.topic_name == d["heading"]} for n in show]
+                else:
+                    mine = [g for g in content if g.content_type == kind and (g.concept_name.strip().lower() in wanted
+                            or (json.loads(g.payload_json or "{}").get("merged_from") and d["heading"] in (g.title or "")))]
+                    merged = [g for g in mine if json.loads(g.payload_json or "{}").get("merged_from")]
+                    show = merged or _by_topic_order(mine, d["topics"], lambda g: g.concept_name)
+                    rows += [{"kind": kind, "id": g.id, "title": g.title, "topic": g.concept_name, "merged": bool(merged)} for g in show]
+            counts: Dict[str, int] = {}
+            for r in rows:
+                counts[r["kind"]] = counts.get(r["kind"], 0) + 1
+            summary = ", ".join(f"{n} {KIND_LABELS.get(k, k).lower()}" for k, n in counts.items())
+            week["days"].append({"key": d["key"], "heading": d["heading"], "day": d["day"], "topics": d["topics"], "items": rows,
+                                 "summary": summary or "Nothing published yet"})
+            week["topic_count"] += len(d["topics"])
+        week["item_count"] = sum(len(x["items"]) for x in week["days"])
+        weeks.append(week)
+    return weeks

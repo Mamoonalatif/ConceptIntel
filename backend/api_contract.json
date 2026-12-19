@@ -12468,6 +12468,52 @@
     ]
    }
   },
+  "/api/automation/course/{course_id}/lessons": {
+   "get": {
+    "description": "The course as students see it: week by week, day by day, with only approved material and a plain summary of each.",
+    "operationId": "course_lessons_api_automation_course__course_id__lessons_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Course Lessons",
+    "tags": [
+     "Teacher Automation"
+    ]
+   }
+  },
   "/api/automation/course/{course_id}/merge-day": {
    "post": {
     "description": "Joins a day's generated slides and/or lecture notes into one item each, with no AI call. Sources stay as they are.",

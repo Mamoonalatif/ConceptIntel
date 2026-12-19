@@ -313,3 +313,23 @@ def test_merge_limits_are_per_day_and_spread_over_the_topics(db):
     assert [c["front"] for c in cards] == ["For loops 0", "For loops 1", "For loops 2", "While loops 0", "While loops 1", "While loops 2"]
     deck = json.loads(db.get(GeneratedContent, merge_slides(db, course, course.teacher_id, "D", topics, total=5)[0]).payload_json)["slides"]
     assert len(deck) == 5 and deck[0]["title"] == "For loops 0"
+
+
+def test_lessons_show_only_approved_material_grouped_by_week_and_day(db):
+    from app.automation.merge import lessons
+    course = db.query(Course).first()
+    topic = "For loops"
+    db.add(GeneratedContent(course_id=course.id, catalog_id=course.catalog_id, concept_node_id=topic, concept_name=topic,
+                            content_type="slides", title="Slides: For loops", payload_json=json.dumps({"slides": []}),
+                            created_by_teacher_id=course.teacher_id, status="Approved"))
+    db.add(GeneratedContent(course_id=course.id, catalog_id=course.catalog_id, concept_node_id=topic, concept_name=topic,
+                            content_type="flashcard", title="Flashcards: For loops", payload_json=json.dumps({"cards": []}),
+                            created_by_teacher_id=course.teacher_id, status="PendingReview"))
+    db.add(LectureNote(course_id=course.id, topic_name=topic, title="Lecture Notes: For loops", content_json=json.dumps(NOTES),
+                       created_by_teacher_id=course.teacher_id, status="Approved"))
+    db.commit()
+    weeks = lessons(db, course.id, 2)
+    items = [i for w in weeks for d in w["days"] for i in d["items"]]
+    assert sorted(i["kind"] for i in items) == ["note", "slides"]  # the pending flashcards are not shown
+    day = next(d for w in weeks for d in w["days"] if d["items"])
+    assert "slides" in day["summary"] and "lecture notes" in day["summary"]

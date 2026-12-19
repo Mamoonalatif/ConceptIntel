@@ -80,6 +80,15 @@ def run_now(course_id: int, db: Session = Depends(get_db), teacher: User = Depen
     return service.run_course(db, course)
 
 
+@router.get("/course/{course_id}/lessons")
+def course_lessons(course_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """The course as students see it: week by week, day by day, with only approved material and a plain summary of each."""
+    from app.automation.merge import lessons
+    course = _course_or_404(db, course_id)
+    assert_course_access(db, course, user)
+    return lessons(db, course_id, service.get_settings(db, course_id).lectures_per_week or 2)
+
+
 @router.get("/course/{course_id}/lecture-notes", response_model=list[LectureNoteOut])
 def list_notes(course_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     course = _course_or_404(db, course_id)
