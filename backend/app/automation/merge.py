@@ -38,7 +38,12 @@ def _by_topic_order(rows: List[Any], topics: List[str], name_of) -> List[Any]:
     return sorted(rows, key=lambda r: (order.get(name_of(r).strip().lower(), 999), r.id))
 
 
-def merge_slides(db: Session, course, teacher_id: int, heading: str, topics: List[str], decks: int = 1) -> List[int]:
+def _cap(xs: List[Any], n: int) -> List[Any]:
+    """The first n of a topic's items (n <= 0 means all of them)."""
+    return list(xs)[:n] if n and n > 0 else list(xs)
+
+
+def merge_slides(db: Session, course, teacher_id: int, heading: str, topics: List[str], decks: int = 1, per_topic: int = 0) -> List[int]:
     """One deck (or `decks` decks of near-equal length) from the day's slide decks. Slides are copied unchanged, one deck
     after the other. Returns the new item ids; the source decks are left as they are."""
     wanted = {t.lower() for t in topics}
@@ -49,7 +54,7 @@ def merge_slides(db: Session, course, teacher_id: int, heading: str, topics: Lis
     sources = _by_topic_order(sources, topics, lambda g: g.concept_name)
     slides: List[Dict[str, Any]] = []
     for g in sources:
-        slides.extend(json.loads(g.payload_json or "{}").get("slides") or [])
+        slides.extend(_cap(json.loads(g.payload_json or "{}").get("slides") or [], per_topic))
     if not slides:
         return []
     decks = max(1, min(decks, len(slides)))
@@ -74,7 +79,7 @@ def merge_slides(db: Session, course, teacher_id: int, heading: str, topics: Lis
 
 
 def merge_notes(db: Session, course, teacher_id: int, heading: str, week_label: Optional[str], topics: List[str],
-                max_minutes: int = MAX_NOTE_MINUTES) -> Optional[int]:
+                max_minutes: int = MAX_NOTE_MINUTES, points_per_topic: int = 0, questions_per_topic: int = 0) -> Optional[int]:
     """One lecture note for the day: every key point and question is kept, in topic order. The activities are listed one after
     another and, if they add up to more than max_minutes, their minutes are scaled down so the whole lecture fits."""
     wanted = {t.lower() for t in topics}
@@ -84,8 +89,8 @@ def merge_notes(db: Session, course, teacher_id: int, heading: str, week_label: 
     if not sources:
         return None
     contents = [json.loads(n.content_json) for n in sources]
-    points = [p for c in contents for p in c.get("key_points", [])]
-    questions = [q for c in contents for q in c.get("questions", [])]
+    points = [p for c in contents for p in _cap(c.get("key_points", []), points_per_topic)]
+    questions = [q for c in contents for q in _cap(c.get("questions", []), questions_per_topic)]
     clos = list(dict.fromkeys(code for c in contents for code in c.get("clo_codes", [])))
     acts = [c.get("activity") or {} for c in contents]
     total = sum(int(a.get("duration_minutes") or 0) for a in acts)
@@ -131,14 +136,14 @@ def _new_item(db: Session, course, teacher_id: int, first, ctype: str, title: st
     return item.id
 
 
-def merge_flashcards(db: Session, course, teacher_id: int, heading: str, topics: List[str]) -> Optional[int]:
+def merge_flashcards(db: Session, course, teacher_id: int, heading: str, topics: List[str], per_topic: int = 0) -> Optional[int]:
     """One flashcard set for the day: every card kept, in topic order (an exact repeat of a front is dropped)."""
     sources = _sources(db, course, "flashcard", topics)
     if not sources:
         return None
     cards, seen = [], set()
     for g in sources:
-        for c in json.loads(g.payload_json or "{}").get("cards") or []:
+        for c in _cap(json.loads(g.payload_json or "{}").get("cards") or [], per_topic):
             key = (c.get("front") or "").strip().lower()
             if key and key not in seen:
                 seen.add(key)
@@ -146,7 +151,7 @@ def merge_flashcards(db: Session, course, teacher_id: int, heading: str, topics:
     return _new_item(db, course, teacher_id, sources[0], "flashcard", f"Flashcards: {heading}", {"cards": cards}, sources)
 
 
-def merge_study_guides(db: Session, course, teacher_id: int, heading: str, topics: List[str]) -> Optional[int]:
+def merge_study_guides(db: Session, course, teacher_id: int, heading: str, topics: List[str], points_per_topic: int = 0) -> Optional[int]:
     """One study guide for the day. Each topic's summary, worked example and connections are kept under the topic's name;
     key points, terms, formulae and common mistakes are joined into single lists (repeats dropped)."""
     sources = _sources(db, course, "study_guide", topics)
@@ -158,10 +163,10 @@ def merge_study_guides(db: Session, course, teacher_id: int, heading: str, topic
         parts = [f"{g.concept_name}\n{p[field].strip()}" for g, p in pays if (p.get(field) or "").strip()]
         return "\n\n".join(parts) or None
 
-    def merged_list(field: str, key=lambda x: str(x).strip().lower()) -> List[Any]:
+    def merged_list(field: str, key=lambda x: str(x).strip().lower(), cap: int = 0) -> List[Any]:
         out, seen = [], set()
         for _, p in pays:
-            for x in p.get(field) or []:
+            for x in _cap(p.get(field) or [], cap):
                 if key(x) not in seen:
                     seen.add(key(x))
                     out.append(x)
@@ -169,7 +174,7 @@ def merge_study_guides(db: Session, course, teacher_id: int, heading: str, topic
 
     payload = {
         "summary": joined("summary") or "",
-        "key_points": merged_list("key_points"),
+        "key_points": merged_list("key_points", cap=points_per_topic),
         "key_terms": merged_list("key_terms", key=lambda t: str(t.get("term", "")).strip().lower()),
         "formulae": merged_list("formulae"),
         "worked_example": joined("worked_example"),

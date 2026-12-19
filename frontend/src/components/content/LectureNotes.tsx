@@ -6,6 +6,8 @@ import { Check, Download, Play } from 'lucide-react';
 import api, { contentGenerationService } from '../../services/api';
 import type { GeneratedContentItem } from '../../services/api';
 import { apiErrorMessage } from '../../lib/apiError';
+import { MergeOptions, ALL_KINDS } from './MergeOptions';
+import type { MergeLimits } from './MergeOptions';
 
 interface Activity { title: string; description: string; duration_minutes: number }
 interface NoteContent { key_points: string[]; clo_codes: string[]; activity: Activity; questions: string[] }
@@ -51,7 +53,8 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
   const [decks, setDecks] = useState<Record<string, number>>({});
   const [merging, setMerging] = useState('');
   // What "Merge this day" joins; each kind can be left out.
-  const [mergeKinds, setMergeKinds] = useState<Set<string>>(new Set(['slides', 'notes', 'guides', 'flashcards']));
+  const [mergeKinds, setMergeKinds] = useState<Set<string>>(new Set(ALL_KINDS));
+  const [mergeLimits, setMergeLimits] = useState<MergeLimits>({});
   // Days whose separate (pre-merge) items are shown again.
   const [showSeparate, setShowSeparate] = useState<Set<string>>(new Set());
   // Slide decks ticked for export (by item id); a day with none ticked exports all of its decks.
@@ -174,7 +177,7 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
   const mergeDay = async (d: PlanDay) => {
     setMerging(d.key); setError(''); setInfo('');
     try {
-      await api.post(`${base}/merge-day`, { heading: d.heading, week_label: d.weekLabel, topics: d.topics, decks: decks[d.key] || 1, max_minutes: 60, kinds: Array.from(mergeKinds) });
+      await api.post(`${base}/merge-day`, { heading: d.heading, week_label: d.weekLabel, topics: d.topics, decks: decks[d.key] || 1, max_minutes: 60, kinds: Array.from(mergeKinds), limits: Object.fromEntries(Object.entries(mergeLimits).filter(([, v]) => v)) });
       setInfo(`Merged ${d.heading}. The merged items are waiting for your approval in the same box.`);
       await load();
     } catch (e) { setError(apiErrorMessage(e, 'Could not merge this day.')); } finally { setMerging(''); }
@@ -290,21 +293,14 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
                     : <span className="text-xs font-semibold text-emerald-600">All approved</span>}
                 </div>
                 {d.key !== 'other' && (
+                  <div className="mt-2 space-y-2">
+                  <MergeOptions kinds={mergeKinds} onKinds={setMergeKinds} limits={mergeLimits} onLimits={setMergeLimits} />
                   <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-text-secondary">
                     <label className="flex items-center gap-1.5">Merge slides into
                       <input type="number" min={1} max={10} className="input py-0.5 w-14" value={decks[d.key] || 1}
                         onChange={(e) => setDecks({ ...decks, [d.key]: Math.max(1, Math.min(10, Number(e.target.value) || 1)) })} />
                       deck(s)
                     </label>
-                    <span className="flex flex-wrap items-center gap-x-3">
-                      {([['slides', 'Slides'], ['notes', 'Lecture notes'], ['guides', 'Study guides'], ['flashcards', 'Flashcards']] as const).map(([k, label]) => (
-                        <label key={k} className="flex items-center gap-1">
-                          <input type="checkbox" checked={mergeKinds.has(k)}
-                            onChange={() => setMergeKinds((p) => { const n = new Set(p); n.has(k) ? n.delete(k) : n.add(k); return n; })} />
-                          {label}
-                        </label>
-                      ))}
-                    </span>
                     <button className="btn-ghost text-xs px-3 py-1" disabled={merging === d.key || mergeKinds.size === 0} onClick={() => mergeDay(d)}>
                       {merging === d.key ? 'Merging…' : 'Merge this day'}
                     </button>
@@ -319,6 +315,7 @@ export const LectureNotes: React.FC<Props> = ({ courseId, canManage }) => {
                       </button>
                     )}
                     <span className="text-text-muted">Tick what to merge, then Merge this day: each ticked kind becomes one item (topic order, nothing rewritten, no AI). Notes are fitted to 60 minutes.</span>
+                  </div>
                   </div>
                 )}
                 <ul className="mt-3 divide-y divide-border">

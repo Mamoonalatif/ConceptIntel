@@ -6047,6 +6047,11 @@
       "title": "Kinds",
       "type": "array"
      },
+     "limits": {
+      "default": {},
+      "title": "Limits",
+      "type": "object"
+     },
      "max_minutes": {
       "default": 60,
       "title": "Max Minutes",

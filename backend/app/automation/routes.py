@@ -178,6 +178,8 @@ class MergeIn(BaseModel):
     kinds: List[str] = ["slides", "notes", "flashcards", "guides"]
     decks: int = 1
     max_minutes: int = 60
+    # How many to keep from EACH topic (0 or missing = all): slides, flashcards, key_points, questions.
+    limits: dict = {}
 
 
 @router.get("/course/{course_id}/days")
@@ -188,6 +190,13 @@ def list_days(course_id: int, db: Session = Depends(get_db), teacher: User = Dep
     return schedule_days(db, course_id, service.get_settings(db, course_id).lectures_per_week or 2)
 
 
+def _lim(body: "MergeIn", key: str) -> int:
+    try:
+        return max(0, min(int(body.limits.get(key) or 0), 200))
+    except (TypeError, ValueError):
+        return 0
+
+
 @router.post("/course/{course_id}/merge-day")
 def merge_day(course_id: int, body: MergeIn, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
     """Joins a day's generated slides and/or lecture notes into one item each, with no AI call. Sources stay as they are."""
@@ -195,13 +204,13 @@ def merge_day(course_id: int, body: MergeIn, db: Session = Depends(get_db), teac
     course = _owned_course(db, course_id, teacher)
     out = {"slides": [], "notes": None, "flashcards": None, "guides": None}
     if "slides" in body.kinds:
-        out["slides"] = merge_slides(db, course, teacher.id, body.heading, body.topics, max(1, body.decks))
+        out["slides"] = merge_slides(db, course, teacher.id, body.heading, body.topics, max(1, body.decks), _lim(body, "slides"))
     if "notes" in body.kinds:
-        out["notes"] = merge_notes(db, course, teacher.id, body.heading, body.week_label, body.topics, max(10, min(body.max_minutes, 240)))
+        out["notes"] = merge_notes(db, course, teacher.id, body.heading, body.week_label, body.topics, max(10, min(body.max_minutes, 240)), _lim(body, "key_points"), _lim(body, "questions"))
     if "flashcards" in body.kinds:
-        out["flashcards"] = merge_flashcards(db, course, teacher.id, body.heading, body.topics)
+        out["flashcards"] = merge_flashcards(db, course, teacher.id, body.heading, body.topics, _lim(body, "flashcards"))
     if "guides" in body.kinds:
-        out["guides"] = merge_study_guides(db, course, teacher.id, body.heading, body.topics)
+        out["guides"] = merge_study_guides(db, course, teacher.id, body.heading, body.topics, _lim(body, "key_points"))
     if not (out["slides"] or out["notes"] or out["flashcards"] or out["guides"]):
         raise HTTPException(status_code=400, detail="There is nothing for this day to merge yet.")
     return out

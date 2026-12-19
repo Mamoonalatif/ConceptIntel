@@ -4,6 +4,8 @@ import React, { useEffect, useState } from 'react';
 import { Download, GitMerge, X } from 'lucide-react';
 import api, { contentGenerationService } from '../services/api';
 import { apiErrorMessage } from '../lib/apiError';
+import { MergeOptions, ALL_KINDS } from './content/MergeOptions';
+import type { MergeLimits } from './content/MergeOptions';
 
 interface Day { key: string; heading: string; week_label: string; day: number; topics: string[] }
 
@@ -12,7 +14,8 @@ export const LectureDaysPlanner: React.FC<{ courseId: number; onClose: () => voi
   const [perWeek, setPerWeek] = useState(2);
   const [days, setDays] = useState<Day[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [kinds, setKinds] = useState<Set<string>>(new Set(['slides', 'notes', 'guides', 'flashcards']));
+  const [kinds, setKinds] = useState<Set<string>>(new Set(ALL_KINDS));
+  const [limits, setLimits] = useState<MergeLimits>({});
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
@@ -38,7 +41,7 @@ export const LectureDaysPlanner: React.FC<{ courseId: number; onClose: () => voi
     setBusy('merge'); setError(''); setMsg('');
     let done = 0; const skipped: string[] = [];
     for (const d of chosen) {
-      try { await api.post(`${base}/merge-day`, { heading: d.heading, week_label: d.week_label, topics: d.topics, decks: 1, max_minutes: 60, kinds: Array.from(kinds) }); done++; }
+      try { await api.post(`${base}/merge-day`, { heading: d.heading, week_label: d.week_label, topics: d.topics, decks: 1, max_minutes: 60, kinds: Array.from(kinds), limits: Object.fromEntries(Object.entries(limits).filter(([, v]) => v)) }); done++; }
       catch { skipped.push(d.heading); }
     }
     setBusy('');
@@ -97,15 +100,7 @@ export const LectureDaysPlanner: React.FC<{ courseId: number; onClose: () => voi
           {!days.length && <p className="text-sm text-text-muted">No schedule yet. Add one on the Schedule page first.</p>}
         </div>
 
-        <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          <span className="text-xs text-text-muted w-full">Merge these kinds:</span>
-          {([['slides', 'Slides'], ['notes', 'Lecture notes'], ['guides', 'Study guides'], ['flashcards', 'Flashcards']] as const).map(([k, label]) => (
-            <label key={k} className="flex items-center gap-1.5">
-              <input type="checkbox" checked={kinds.has(k)} onChange={() => setKinds((p) => { const n = new Set(p); n.has(k) ? n.delete(k) : n.add(k); return n; })} />
-              {label}
-            </label>
-          ))}
-        </div>
+        <div className="mt-4"><MergeOptions kinds={kinds} onKinds={setKinds} limits={limits} onLimits={setLimits} /></div>
         {error && <p className="text-xs text-rose-500 mt-3">{error}</p>}
         {msg && <p className="text-xs text-emerald-600 mt-3">{msg}</p>}
         <div className="flex flex-wrap gap-2 mt-4">

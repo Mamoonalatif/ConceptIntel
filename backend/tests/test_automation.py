@@ -290,3 +290,23 @@ def test_merge_flashcards_and_study_guides_keep_everything_in_topic_order(db):
     # merged items are never merged again
     assert merge_flashcards(db, course, course.teacher_id, "Again", topics) is not None
     assert len(json.loads(db.get(GeneratedContent, merge_flashcards(db, course, course.teacher_id, "Again", topics)).payload_json)["cards"]) == 3
+
+
+def test_merge_limits_keep_only_the_first_n_of_each_topic(db):
+    from app.automation.merge import merge_flashcards, merge_slides
+    course = db.query(Course).first()
+    for topic in ("For loops", "While loops"):
+        db.add(GeneratedContent(course_id=course.id, catalog_id=course.catalog_id, concept_node_id=topic, concept_name=topic,
+                                content_type="flashcard", title=f"Flashcards: {topic}",
+                                payload_json=json.dumps({"cards": [{"front": f"{topic} {i}", "back": "a"} for i in range(5)]}),
+                                created_by_teacher_id=course.teacher_id, status="PendingReview"))
+        db.add(GeneratedContent(course_id=course.id, catalog_id=course.catalog_id, concept_node_id=topic, concept_name=topic,
+                                content_type="slides", title=f"Slides: {topic}",
+                                payload_json=json.dumps({"slides": [{"title": f"{topic} {i}", "bullets": ["x"]} for i in range(6)]}),
+                                created_by_teacher_id=course.teacher_id, status="PendingReview"))
+    db.commit()
+    topics = ["For loops", "While loops"]
+    cards = json.loads(db.get(GeneratedContent, merge_flashcards(db, course, course.teacher_id, "D", topics, per_topic=3)).payload_json)["cards"]
+    assert [c["front"] for c in cards] == ["For loops 0", "For loops 1", "For loops 2", "While loops 0", "While loops 1", "While loops 2"]
+    deck = json.loads(db.get(GeneratedContent, merge_slides(db, course, course.teacher_id, "D", topics, per_topic=2)[0]).payload_json)["slides"]
+    assert len(deck) == 4
