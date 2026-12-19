@@ -97,6 +97,8 @@ export type QuestionStyle = 'recall' | 'application' | 'true_false' | 'fill_blan
 
 export interface GenerateContentPayload {
   concept_node_id: string;
+  /** More concepts covered by the same item (e.g. one assignment across several topics). */
+  extra_concept_ids?: string[];
   concept_name: string;
   content_type: string;
   question_count?: number;

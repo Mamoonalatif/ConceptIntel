@@ -4155,6 +4155,14 @@
       "title": "Difficulty",
       "type": "string"
      },
+     "extra_concept_ids": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Extra Concept Ids",
+      "type": "array"
+     },
      "import_existing": {
       "default": false,
       "title": "Import Existing",

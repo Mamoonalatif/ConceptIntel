@@ -7,7 +7,7 @@ import {
   ChevronDown, ChevronUp, Trash2, XCircle, CornerLeftUp, GitMerge,
   ShieldCheck, ShieldAlert, History, FileText, Upload, ClipboardCheck, Presentation,
 } from 'lucide-react';
-import { contentGenerationService, outcomesService, rubricTemplateService } from '../services/api';
+import api, { contentGenerationService, outcomesService, rubricTemplateService } from '../services/api';
 import type { RubricTemplate } from '../services/api';
 import type { GeneratedContentItem, GeneratableConcept, GenerationJob, QuestionStyle, CLO, PLO } from '../services/api';
 import { EmptyStateIllustration } from './illustrations';
@@ -89,6 +89,10 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
   // concept, or hard questions on an easy one.
   const [conceptLevel, setConceptLevel] = useState<'' | Difficulty>('');
   const [selectedConceptId, setSelectedConceptId] = useState('');
+  // Further concepts covered by the same item, and the schedule's week/day groups they can be picked from.
+  const [extraIds, setExtraIds] = useState<string[]>([]);
+  const [scheduleDays, setScheduleDays] = useState<{ key: string; heading: string; topics: string[] }[]>([]);
+  const [dayNote, setDayNote] = useState('');
   const [contentType, setContentType] = useState(initialContentType || 'flashcard');
   const [difficulty, setDifficulty] = useState<Difficulty>('Medium');
   const [target, setTarget] = useState<'concept' | 'parent' | 'combined'>('concept');
@@ -246,6 +250,26 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
   }, [selectedConcept?.id, conceptClos, clos]);
 
   // Start an asynchronous generation job with the chosen options. The request only creates the job; progress is shown in GenerationProgressModal.
+  useEffect(() => {
+    api.get<{ key: string; heading: string; topics: string[] }[]>(`/automation/course/${courseId}/days`)
+      .then((r) => setScheduleDays(r.data)).catch(() => setScheduleDays([]));
+  }, [courseId]);
+  // Anything chosen as an extra must stay different from the main concept; changing the main one drops the extras.
+  useEffect(() => { setExtraIds((cur) => cur.filter((id) => id !== selectedConceptId)); }, [selectedConceptId]);
+
+  // Adds every concept of one schedule day (matched to the concept graph by name); the first becomes the main concept if none is chosen.
+  const addDay = (key: string) => {
+    const d = scheduleDays.find((x) => x.key === key);
+    if (!d) return;
+    const byName = new Map(concepts.map((c) => [c.name.trim().toLowerCase(), c.id]));
+    const ids = d.topics.map((t) => byName.get(t.trim().toLowerCase())).filter((x): x is string => !!x);
+    setDayNote(ids.length ? `${ids.length} of ${d.topics.length} topics of ${d.heading} are concepts in the graph.` : `None of the topics of ${d.heading} match a concept in the graph.`);
+    if (!ids.length) return;
+    const main = selectedConceptId || ids[0];
+    if (!selectedConceptId) setSelectedConceptId(main);
+    setExtraIds((cur) => Array.from(new Set([...cur, ...ids.filter((i) => i !== main)])).slice(0, 11));
+  };
+
   const handleGenerate = async () => {
     if (!selectedConcept) return;
     setGenerating(true);
@@ -254,11 +278,12 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
       const job = await contentGenerationService.generateAsync(courseId, {
         concept_node_id: selectedConcept.id,
         concept_name: selectedConcept.name,
+        ...(extraIds.length ? { extra_concept_ids: extraIds } : {}),
         content_type: contentType,
         question_count: count,
         card_count: count,
         difficulty,
-        target,
+        target: extraIds.length ? 'concept' : target,
         language,
         source_text: source?.text,
         clo_id: selectedCloId ? Number(selectedCloId) : null,
@@ -462,6 +487,32 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
                     </option>
                   ))}
                 </select>
+                <div className="mt-3 rounded-xl border border-dashed border-border p-3 space-y-2">
+                  <p className="text-xs font-semibold text-text-secondary">Cover more than one concept in a single item</p>
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    <select className="input-light w-full text-sm" value="" onChange={(e) => { const v = e.target.value; if (v) { if (!selectedConceptId) setSelectedConceptId(v); else if (v !== selectedConceptId) setExtraIds((c) => (c.includes(v) || c.length >= 11 ? c : [...c, v])); } }}>
+                      <option value="">Add another concept…</option>
+                      {concepts.filter((c) => c.id !== selectedConceptId && !extraIds.includes(c.id)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                    <select className="input-light w-full text-sm" value="" onChange={(e) => { if (e.target.value) addDay(e.target.value); }} disabled={!scheduleDays.length}>
+                      <option value="">{scheduleDays.length ? 'Add a whole week / day…' : 'No schedule yet'}</option>
+                      {scheduleDays.map((d) => <option key={d.key} value={d.key}>{d.heading} ({d.topics.length} topics)</option>)}
+                    </select>
+                  </div>
+                  {dayNote && <p className="text-[12px] text-text-muted">{dayNote}</p>}
+                  {extraIds.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 items-center">
+                      <span className="text-[12px] text-text-muted">Also covering:</span>
+                      {extraIds.map((id) => (
+                        <span key={id} className="inline-flex items-center gap-1 rounded-full bg-primary-muted text-primary text-[12px] font-semibold px-2 py-0.5">
+                          {concepts.find((c) => c.id === id)?.name || id}
+                          <button type="button" aria-label="Remove" onClick={() => setExtraIds((c) => c.filter((x) => x !== id))}>×</button>
+                        </span>
+                      ))}
+                      <button type="button" className="text-[12px] text-primary hover:underline" onClick={() => { setExtraIds([]); setDayNote(''); }}>Clear</button>
+                    </div>
+                  )}
+                </div>
                 {filteredConcepts.length === 0 ? (
                   <p className="text-[12px] text-amber-600 dark:text-amber-400 mt-1">
                     No concepts match{conceptLevel ? ` the ${conceptLevel.toLowerCase()} level` : ''}
@@ -536,7 +587,11 @@ export const ContentGeneration: React.FC<ContentGenerationProps> = ({
                 <label className="block text-xs font-semibold text-text-secondary mb-1.5">
                   What should this cover?
                 </label>
-                {!selectedConcept.has_parent ? (
+                {extraIds.length > 0 ? (
+                  <p className="text-[12px] text-text-muted border border-dashed border-border rounded-xl p-3">
+                    One item covering "{selectedConcept.name}" and {extraIds.length} more concept{extraIds.length === 1 ? '' : 's'}.
+                  </p>
+                ) : !selectedConcept.has_parent ? (
                   <p className="text-[12px] text-text-muted border border-dashed border-border rounded-xl p-3">
                     "{selectedConcept.name}" has no prerequisite in the concept graph, so material
                     can only be generated for the concept itself.

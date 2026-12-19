@@ -189,6 +189,9 @@ class GenerateContentRequest(BaseModel):
     #   "combined" - both, integrated into one set: the prerequisite as foundation and
     #                the concept built on top of it, with items that connect the two.
     target: str = "concept"  # "concept" | "parent" | "combined"
+    # More concepts to cover in the SAME item (e.g. one assignment across several topics). The item is still filed against
+    # `concept_node_id`; its title names them all. Takes the place of `target` ("concept" only), and is read by the async path.
+    extra_concept_ids: list[str] = []
     # When false, generation skips RAG retrieval and runs from the concept
     # description alone. Useful for a course with no uploaded material yet.
     use_course_material: bool = True

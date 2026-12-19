@@ -119,6 +119,21 @@ def run_generation_job(job_id: int) -> None:
             parent_description = (parent.get("description") or "") if parent else ""
             combine = target == "combined"
 
+        # Several concepts in one item: the item covers them all. Their descriptions are joined, their course material is
+        # retrieved for each, and the title names them. (Replaces the prerequisite options, which only apply to one concept.)
+        extra_nodes = []
+        if req.get("extra_concept_ids") and target == "concept":
+            by_id = {n.get("id"): n for n in graph.get("nodes", [])}
+            extra_nodes = [by_id[i] for i in dict.fromkeys(req["extra_concept_ids"][:11]) if i in by_id and i != node_id]
+            if extra_nodes:
+                names = [concept_name] + [n.get("name") or "" for n in extra_nodes]
+                description = "\n".join(
+                    f"{n}: {d}" for n, d in zip(names, [description] + [(x.get("description") or "") for x in extra_nodes])
+                )
+                concept_name = " + ".join(names)
+                parent_name = parent_description = ""
+                combine = False
+
         # ── grounding ──
         # A teacher-supplied document wins outright: they picked it for THIS request,
         # so retrieving the course's own material as well would only dilute it.
@@ -134,7 +149,21 @@ def run_generation_job(job_id: int) -> None:
                 return
             _set_stage(db, job, "Finding relevant course material")
             try:
-                hits = retrieve_or_raise(db, job.course_id, concept_name, description)
+                if extra_nodes:  # the joined text matches nothing well, so ask for each concept in turn and pool the excerpts
+                    hits, seen_chunks = [], set()
+                    for n in [node] + extra_nodes:
+                        try:
+                            got = retrieve_or_raise(db, job.course_id, n.get("name") or "", n.get("description") or "")
+                        except GroundingError:
+                            continue
+                        for h in got:
+                            if h.get("chunk_id") not in seen_chunks:
+                                seen_chunks.add(h.get("chunk_id"))
+                                hits.append(h)
+                    if not hits:
+                        raise GroundingError("None of the course material matched these concepts yet.", 422)
+                else:
+                    hits = retrieve_or_raise(db, job.course_id, concept_name, description)
             except GroundingError as e:
                 _fail(db, job, e.message)
                 return
@@ -160,6 +189,8 @@ def run_generation_job(job_id: int) -> None:
         content_type = job.content_type
         count = int(req.get("card_count") or req.get("question_count") or 5)
         subject = f"{parent_name} + {concept_name}" if combine and parent_name else concept_name
+        if len(subject) > 90:
+            subject = f"{concept_name.split(' + ')[0]} and {len(extra_nodes)} more concepts"
 
         # The single CLO the teacher explicitly picked for THIS item (see routes.py's
         # sync path) - fetched once here so flashcards/MCQ/study-guide generation can
