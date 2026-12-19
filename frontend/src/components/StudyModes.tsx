@@ -18,6 +18,9 @@ type Mode = 'learn' | 'test' | 'match';
 
 interface StudyModesProps {
   courseId: number;
+  /** Opened from assignment feedback: show only this concept's sets (and only this kind), with a way back to all. */
+  initialConcept?: string;
+  initialType?: string;
   /** False for teachers - Learn/Test/Match are the student drill surface, so a
    *  teacher sees the sets and their approval status but can't run a drill. */
   canSolve?: boolean;
@@ -33,8 +36,12 @@ interface StudyModesProps {
  * without cost, which is exactly the property a drilling loop needs.
  */
 // Top-level component: loads the study-set overview and shows either the set list or the active runner (Learn/Test/Match) for the chosen set.
-export const StudyModes: React.FC<StudyModesProps> = ({ courseId, canSolve = true }) => {
-  const [sets, setSets] = useState<StudyOverviewItem[]>([]);
+export const StudyModes: React.FC<StudyModesProps> = ({ courseId, canSolve = true, initialConcept, initialType }) => {
+  const [allSets, setSets] = useState<StudyOverviewItem[]>([]);
+  const [narrow, setNarrow] = useState(!!initialConcept);
+  const sets = narrow && initialConcept
+    ? allSets.filter((s) => s.concept_name.trim().toLowerCase() === initialConcept.trim().toLowerCase() && (!initialType || s.content_type === initialType))
+    : allSets;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [active, setActive] = useState<{ set: StudyOverviewItem; mode: Mode } | null>(null);
@@ -101,8 +108,18 @@ export const StudyModes: React.FC<StudyModesProps> = ({ courseId, canSolve = tru
           {!canSolve && ' These are the student drill modes - as the instructor, you see the sets here but drill them from the student side, not this one.'}
         </p>
 
+        {narrow && initialConcept && (
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-primary-muted border border-primary/20 px-3 py-2 text-xs">
+            <span className="font-semibold text-primary">Showing {initialType === 'flashcard' ? 'flashcards' : initialType === 'mcq' ? 'practice questions' : initialType === 'quiz' ? 'tests' : 'study sets'} for “{initialConcept}”</span>
+            <button className="text-primary underline" onClick={() => setNarrow(false)}>Show everything</button>
+          </div>
+        )}
         {loading ? (
           <div className="text-center py-8 text-sm text-text-muted">Loading...</div>
+        ) : narrow && initialConcept && sets.length === 0 ? (
+          <div className="text-center py-8 text-text-muted text-sm border-2 border-dashed border-border rounded-xl">
+            Nothing of this kind is published for “{initialConcept}” yet. Ask your teacher, or use “Show everything”.
+          </div>
         ) : sets.length === 0 ? (
           <div className="text-center py-8 text-text-muted text-sm border-2 border-dashed border-border rounded-xl">
             <EmptyStateIllustration className="w-28 h-28 mx-auto mb-2" />

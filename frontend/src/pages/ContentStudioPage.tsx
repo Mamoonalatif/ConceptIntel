@@ -285,7 +285,8 @@ export const ContentStudioPage: React.FC = () => {
               <LectureNotes key={`n-${courseId}`} courseId={courseId} canManage={canAuthor} />
             )}
             {courseId && tab === 'study' && (
-              <StudyModes key={`s-${courseId}`} courseId={courseId} canSolve={!canAuthor} />
+              <StudyModes key={`s-${courseId}-${searchParams.get('concept') || ''}`} courseId={courseId} canSolve={!canAuthor}
+                initialConcept={searchParams.get('concept') || undefined} initialType={searchParams.get('type') || undefined} />
             )}
             {courseId && tab === 'practice' && !canAuthor && (
               <PracticeHub key={`p-${courseId}`} courseId={courseId} canSolve={!canAuthor} />
@@ -300,7 +301,8 @@ export const ContentStudioPage: React.FC = () => {
               <QuestionBank key={`b-${courseId}`} courseId={courseId} />
             )}
             {courseId && tab === 'games' && (
-              <ConceptGames key={`g-${courseId}`} courseId={courseId} canSolve={!canAuthor} />
+              <ConceptGames key={`g-${courseId}-${searchParams.get('concept') || ''}`} courseId={courseId} canSolve={!canAuthor}
+                initialConceptId={searchParams.get('concept') || undefined} />
             )}
           </>
         )}

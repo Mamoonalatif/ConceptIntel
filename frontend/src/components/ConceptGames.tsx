@@ -15,6 +15,8 @@ import { DIFFICULTIES } from '../lib/difficulty';
 type Difficulty = (typeof DIFFICULTIES)[number];
 
 interface ConceptGamesProps {
+  /** Opened from assignment feedback: this concept is already chosen in the dropdown (nothing is generated). */
+  initialConceptId?: string;
   courseId: number;
   /**
    * Whether this viewer may play a game at all.
@@ -46,7 +48,7 @@ interface ConceptGamesProps {
  *    back to us, so a score earned there is not recorded. The UI says so rather than
  *    silently dropping it.
  */
-export const ConceptGames: React.FC<ConceptGamesProps> = ({ courseId, canSolve = true }) => {
+export const ConceptGames: React.FC<ConceptGamesProps> = ({ courseId, canSolve = true, initialConceptId }) => {
   // Games already generated, concepts available to build games from, and composer/player UI state.
   const [games, setGames] = useState<ConceptGame[]>([]);
   const [concepts, setConcepts] = useState<GeneratableConcept[]>([]);
@@ -56,7 +58,7 @@ export const ConceptGames: React.FC<ConceptGamesProps> = ({ courseId, canSolve =
   const [notice, setNotice] = useState('');
 
   const [conceptQuery, setConceptQuery] = useState('');
-  const [conceptId, setConceptId] = useState('');
+  const [conceptId, setConceptId] = useState(initialConceptId || '');
   const [difficulty, setDifficulty] = useState<Difficulty>('Medium');
   const [generating, setGenerating] = useState(false);
 
