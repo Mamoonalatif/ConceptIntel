@@ -78,8 +78,22 @@ function studentStatus(item: AssignmentItem): RosterStatus {
 // Teacher-only badge for the similar-assignment result: level, strongest overlap and who it matches.
 const SimilarityBadge: React.FC<{ report?: SimilarityReport | null }> = ({ report }) => {
   if (!report) return <p className="text-[11px] text-text-muted mt-0.5">Similarity check pending…</p>;
+  const extras = (
+    <>
+      {report.material && report.material.matches.length > 0 && (
+        <p className="text-[11px] mt-0.5 text-amber-600 dark:text-amber-400">
+          {Math.round(report.material.max_score * 100)}% word-for-word from course material ({report.material.matches.map((m) => m.file_name).join(', ')})
+        </p>
+      )}
+      {report.ai_style && report.ai_style.signals.length > 0 && (
+        <p className="text-[11px] mt-0.5 text-text-muted" title="A free style check, not proof. Careful human writing can trigger it.">
+          Possible AI-style writing (indicator only): {report.ai_style.signals.join('; ')}
+        </p>
+      )}
+    </>
+  );
   if (report.level === 'none' || report.matches.length === 0) {
-    return <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">No similar submissions found</p>;
+    return <div><p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">No similar submissions found</p>{extras}</div>;
   }
   const tone = report.level === 'high'
     ? 'text-rose-600 dark:text-rose-400'
@@ -91,9 +105,10 @@ const SimilarityBadge: React.FC<{ report?: SimilarityReport | null }> = ({ repor
       </p>
       {report.matches.map((m) => (
         <p key={m.submission_id} className="pl-4">
-          {Math.round(m.score * 100)}% with {m.student_name || 'another student'}{m.same_assignment ? '' : ' (another assignment)'}
+          {Math.round(m.score * 100)}% with {m.student_name || (m.other_course ? 'a student in another section or term' : 'another student')}{m.same_assignment ? '' : ' (another assignment)'}
         </p>
       ))}
+      {extras}
     </div>
   );
 };

@@ -56,6 +56,7 @@ export interface SimilarityMatch {
   student_name: string | null;
   assignment_id: number;
   same_assignment: boolean;
+  other_course?: boolean; // matched a student in another section or earlier term (name hidden)
   score: number; // 0-1 share of wording in common
 }
 
@@ -64,6 +65,10 @@ export interface SimilarityReport {
   level: 'none' | 'low' | 'medium' | 'high';
   max_score: number;
   matches: SimilarityMatch[];
+  /** How much of the wording appears word-for-word in the course's own files. */
+  material?: { level: 'none' | 'low' | 'medium' | 'high'; max_score: number; matches: { file_name: string; score: number }[] };
+  /** Free local style check for AI-like writing: indicators only, never proof. */
+  ai_style?: { level: 'none' | 'low' | 'medium'; signals: string[] };
   checked_at?: string;
   note?: string;
 }

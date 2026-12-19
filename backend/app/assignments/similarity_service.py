@@ -20,7 +20,7 @@ from typing import Dict, List, Set
 
 from sqlalchemy.orm import Session
 
-from app.database.models import Assignment, AssignmentSubmission
+from app.database.models import Assignment, AssignmentSubmission, Course, ContentChunk, UploadedFile
 
 logger = logging.getLogger("conceptintel.similarity")
 
@@ -63,6 +63,71 @@ def classify(score: float) -> str:
     return "low"
 
 
+MATERIAL_THRESHOLD = 0.30   # share of the submission's wording that appears verbatim in one course file
+
+
+def material_shingles(db: Session, course_id: int) -> Dict[str, Set[str]]:
+    """The word 4-grams of each uploaded course file (from its stored text chunks), keyed by file name."""
+    rows = (
+        db.query(UploadedFile.filename, ContentChunk.text)
+        .join(UploadedFile, UploadedFile.id == ContentChunk.file_id)
+        .filter(ContentChunk.course_id == course_id)
+        .all()
+    )
+    out: Dict[str, Set[str]] = {}
+    for name, text in rows:
+        out.setdefault(name, set()).update(_shingles(_tokens(text)))
+    return out
+
+
+def material_report(shingles: Set[str], material: Dict[str, Set[str]]) -> Dict:
+    """How much of the submission's own wording appears word-for-word in each course file (containment, 0-1).
+    Copying from the lecture material is a weaker signal than copying a classmate, so it is reported apart."""
+    found = []
+    if shingles:
+        for name, m in material.items():
+            score = len(shingles & m) / len(shingles)
+            if score >= MATERIAL_THRESHOLD:
+                found.append({"file_name": name, "score": round(score, 3)})
+    found.sort(key=lambda x: -x["score"])
+    found = found[:MAX_MATCHES]
+    top = found[0]["score"] if found else 0.0
+    return {"level": classify(top) if found else "none", "max_score": top, "matches": found}
+
+
+# Phrases that language models overuse and students rarely type; a signal, never proof.
+_AI_PHRASES = (
+    "delve", "it is important to note", "it's important to note", "in conclusion", "in summary", "furthermore", "moreover",
+    "plays a crucial role", "a testament to", "rich tapestry", "ever-evolving", "in today's", "navigate the", "multifaceted",
+    "underscores", "leverage", "seamlessly", "robust", "comprehensive understanding", "foster", "pivotal", "as an ai",
+)
+
+
+def ai_style_report(text: str) -> Dict:
+    """A free, local check for AI-like writing style: stock phrases and unusually even sentence lengths. No AI call.
+    It cannot prove anything - careful human writing can trigger it and edited AI text can pass - so it only says
+    'indicators found' and lists them for the teacher to weigh."""
+    toks = _tokens(text)
+    if len(toks) < 120:
+        return {"level": "none", "signals": [], "note": "Too little text to judge style."}
+    low = (text or "").lower()
+    hits = sorted({p for p in _AI_PHRASES if p in low})
+    sentences = [len(_tokens(s)) for s in re.split(r"[.!?]+\s", text or "") if len(_tokens(s)) >= 4]
+    signals = []
+    if len(hits) >= 3:
+        signals.append(f"Uses several stock phrases: {', '.join(hits[:5])}")
+    if len(sentences) >= 8:
+        mean = sum(sentences) / len(sentences)
+        spread = (sum((n - mean) ** 2 for n in sentences) / len(sentences)) ** 0.5
+        if mean >= 14 and spread / mean < 0.30:
+            signals.append("Sentences are all a very similar length")
+    contractions = len(re.findall(r"\b\w+'(?:t|s|re|ve|ll|d|m)\b", low))
+    if len(toks) >= 250 and contractions == 0 and len(hits) >= 1:
+        signals.append("Long, polished text with no contractions or casual wording")
+    level = "medium" if len(signals) >= 2 else "low" if signals else "none"
+    return {"level": level, "signals": signals}
+
+
 def extract_and_cache_text(db: Session, submission: AssignmentSubmission) -> str:
     """Returns the submission's plain text, extracting (and caching) it on first use."""
     if submission.extracted_text:
@@ -92,12 +157,17 @@ def refresh_similarity(db: Session, assignment_id: int) -> int:
 
     this_subs: List[AssignmentSubmission] = list(assignment.submissions)
     # Comparison pool: same assignment + other assignments in the same course.
+    course = db.query(Course).filter(Course.id == assignment.course_id).first()
+    sibling_ids = [assignment.course_id]
+    if course and course.catalog_id:  # other sections and earlier terms of the same subject count as past submissions
+        sibling_ids = [c.id for c in db.query(Course.id).filter(Course.catalog_id == course.catalog_id).all()]
     other_subs: List[AssignmentSubmission] = (
         db.query(AssignmentSubmission)
         .join(Assignment, Assignment.id == AssignmentSubmission.assignment_id)
-        .filter(Assignment.course_id == assignment.course_id, Assignment.id != assignment_id)
+        .filter(Assignment.course_id.in_(sibling_ids), Assignment.id != assignment_id)
         .all()
     )
+    material = material_shingles(db, assignment.course_id)
 
     pool: Dict[int, Dict] = {}
     for sub in this_subs + other_subs:
@@ -108,6 +178,7 @@ def refresh_similarity(db: Session, assignment_id: int) -> int:
         pool[sub.id] = {
             "sub": sub,
             "shingles": _shingles(toks) - brief_shingles,
+            "other_course": sub.assignment_id != assignment_id and sub.assignment.course_id != assignment.course_id,
         }
 
     names = {}
@@ -136,7 +207,8 @@ def refresh_similarity(db: Session, assignment_id: int) -> int:
                 matches.append({
                     "submission_id": o.id,
                     "student_id": o.student_id,
-                    "student_name": names.get(o.id),
+                    "student_name": None if other["other_course"] else names.get(o.id),
+                    "other_course": other["other_course"],
                     "assignment_id": o.assignment_id,
                     "same_assignment": o.assignment_id == assignment_id,
                     "score": round(score, 3),
@@ -147,6 +219,8 @@ def refresh_similarity(db: Session, assignment_id: int) -> int:
         sub.similarity_json = json.dumps({
             "checked_at": now, "level": classify(top) if matches else "none",
             "max_score": top, "matches": matches,
+            "material": material_report(me["shingles"], material),
+            "ai_style": ai_style_report(sub.extracted_text or ""),
         })
     db.commit()
     return compared

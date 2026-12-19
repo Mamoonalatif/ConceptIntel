@@ -323,3 +323,15 @@ def test_student_cannot_manage_assignments(client, world):
     base = f"/api/courses/{world['course']}/assignments/{a['id']}"
     assert client.post(base + "/reassign", json={"due_date": datetime.utcnow().isoformat()}, headers=_student(world)).status_code == 403
     assert client.patch(base, json={"title": "x"}, headers=_student(world)).status_code == 403
+
+
+def test_ai_style_and_material_reports_are_local_and_cautious():
+    plain = "I wrote this myself and it's a bit messy. " * 5
+    assert similarity_service.ai_style_report(plain)["level"] == "none"  # too short to judge
+    stock = ("It is important to note that this plays a crucial role. Furthermore, we delve into a robust, multifaceted idea. "
+             "In conclusion, the approach is pivotal and seamless. ") * 6
+    r = similarity_service.ai_style_report(stock)
+    assert r["level"] in ("low", "medium") and r["signals"]
+    sh = similarity_service._shingles(similarity_service._tokens("the quick brown fox jumps over the lazy dog again and again today"))
+    rep = similarity_service.material_report(sh, {"notes.pdf": set(sh), "other.pdf": {"no match here at all"}})
+    assert rep["level"] == "high" and rep["matches"][0]["file_name"] == "notes.pdf" and len(rep["matches"]) == 1
