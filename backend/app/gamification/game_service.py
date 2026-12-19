@@ -428,7 +428,10 @@ def generate_concept_game(
     if use_fireworks:
         from openai import OpenAI
         client = OpenAI(api_key=fw_key, base_url=settings.FIREWORKS_BASE_URL, timeout=GAME_CALL_TIMEOUT)
-        primary_model, primary_extra = settings.FIREWORKS_GAME_MODEL, {}
+        # The configured Fireworks model is a reasoning model: left alone it spends the whole token budget on hidden thinking and
+        # returns no content (finish_reason=length), so thinking is switched off ("none"): the page is mostly code it can write directly.
+        primary_model = settings.FIREWORKS_GAME_MODEL
+        primary_extra = {"reasoning_effort": "none"} if "deepseek" in primary_model.lower() else {}
     else:
         client = _client_or_raise()
         primary_model, primary_extra = settings.GAME_MODEL, _reasoning_extra_body()
@@ -477,16 +480,17 @@ def generate_concept_game(
                 stream=streamed,
             )
             if streamed:
-                parts, finish = [], None
+                parts, finish, thought = [], None, 0
                 for chunk in response:
                     if not chunk.choices:
                         continue
                     ch = chunk.choices[0]
                     if getattr(ch.delta, "content", None):
                         parts.append(ch.delta.content)
+                    thought += len(getattr(ch.delta, "reasoning_content", None) or "")
                     finish = ch.finish_reason or finish
                 raw_content = "".join(parts)
-                finish_reason = finish
+                finish_reason = f"{finish}, {thought} characters of hidden thinking" if thought else finish
             else:
                 choice = response.choices[0]
                 raw_content = choice.message.content
@@ -529,6 +533,9 @@ def generate_concept_game(
             # and a refused model are all deterministic: the next two attempts fail
             # identically, just slower, and each one still costs the user a round trip.
             # Only transient failures (timeouts, 5xx, rate limits) earn a retry.
+            if call_extra.get("reasoning_effort") and getattr(e, "status_code", None) == 400 and "reasoning" in str(e).lower():
+                chain[model_idx % len(chain)] = (call_client, call_model, {})  # this model has no thinking switch: call it plainly
+                continue
             if model_idx and getattr(e, "status_code", None) == 404:
                 model_idx += 1  # a retired/unknown fallback model: skip it, don't abort
                 continue
@@ -621,7 +628,7 @@ def _fatal_api_error(exc: Exception) -> Optional[str]:
         )
     if status == 404:
         return (
-            f"OpenRouter does not recognise the model '{settings.GENERATION_MODEL}' - check GENERATION_MODEL "
+            f"The AI provider does not recognise the model '{settings.FIREWORKS_GAME_MODEL if settings.FIREWORKS_API_KEY else settings.GENERATION_MODEL}' - check FIREWORKS_GAME_MODEL (or GENERATION_MODEL) "
             "in backend/.env."
         )
     return None
