@@ -35,4 +35,6 @@ def test_slide_request_is_bounded_and_deck_exports():
     req = GenerateContentRequest(concept_node_id="n", concept_name="c", content_type="slides", slide_count=99)
     assert req.slide_count == 20
     deck = Presentation(io.BytesIO(build_pptx("T", [{"title": "One", "bullets": ["a"], "speaker_notes": "n"}, {"title": "Two", "bullets": ["b", "c"]}])))
-    assert len(deck.slides) == 2 and deck.slides[1].shapes.title.text == "Two"
+    texts = [sh.text_frame.text for sh in deck.slides[1].shapes if sh.has_text_frame]
+    assert len(deck.slides) == 2 and "Two" in texts and any("b" in t and "c" in t for t in texts)
+    assert deck.slides[0].notes_slide.notes_text_frame.text == "n"

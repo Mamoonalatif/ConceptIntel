@@ -13,9 +13,11 @@ Endpoints:
 import io
 import json
 import re
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.courses.access import get_course_or_404 as _get_course_or_404
@@ -133,40 +135,154 @@ def get_content(
     return _to_out(item, db)
 
 
-def build_pptx(title: str, slides: list) -> bytes:
-    """A PowerPoint file for a generated slide deck: one slide per entry, bullets as body text, speaker notes in the notes pane."""
-    from pptx import Presentation
+def _body_size(bullets: list) -> int:
+    """Font size (pt) that keeps a slide's bullets on the slide: bigger for short slides, smaller for dense ones."""
+    chars = sum(len(b) for b in bullets) + 20 * len(bullets)
+    return 26 if chars <= 260 else 22 if chars <= 420 else 20 if chars <= 560 else 18 if chars <= 700 else 16
+
+
+NAVY, TEAL, AMBER = "1F3A5F", "2A9D8F", "E9A23B"
+LOGO_PATH = Path(__file__).resolve().parents[3] / "assets" / "university_logo.png"  # drop the university's logo here
+
+
+def _rgb(hex_: str):
+    from pptx.dml.color import RGBColor
+    return RGBColor.from_string(hex_)
+
+
+def _add_text(slide, left, top, width, height, text, size, color, bold=False, align=None, font="Calibri"):
     from pptx.util import Pt
+    box = slide.shapes.add_textbox(left, top, width, height)
+    tf = box.text_frame
+    tf.word_wrap = True
+    p = tf.paragraphs[0]
+    if align is not None:
+        p.alignment = align
+    run = p.add_run()
+    run.text = text
+    run.font.size, run.font.bold, run.font.name = Pt(size), bold, font
+    run.font.color.rgb = _rgb(color)
+    return box
+
+
+def _bullets(slide, left, top, width, height, bullets, size, color):
+    """A text box of real bulleted paragraphs (hanging indent), wrapping inside the box."""
+    from pptx.util import Pt
+    from pptx.oxml.ns import qn
+    from lxml import etree
+    box = slide.shapes.add_textbox(left, top, width, height)
+    tf = box.text_frame
+    tf.word_wrap = True
+    for i, text in enumerate(bullets):
+        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        p.space_after = Pt(size * 0.6)
+        pPr = p._p.get_or_add_pPr()
+        pPr.set("marL", str(int(size * 12700 * 1.1)))
+        pPr.set("indent", str(-int(size * 12700 * 1.1)))
+        for tag, attrs in (("a:buClr", None), ("a:buFont", {"typeface": "Arial"}), ("a:buChar", {"char": "\u25CF"})):
+            el = etree.SubElement(pPr, qn(tag), attrs or {})
+            if tag == "a:buClr":
+                etree.SubElement(el, qn("a:srgbClr"), {"val": TEAL})
+        run = p.add_run()
+        run.text = text
+        run.font.size, run.font.name = Pt(size), "Calibri"
+        run.font.color.rgb = _rgb(color)
+    return box
+
+
+def build_pptx(title: str, slides: list, course_name: str = "", course_code: str = "", label: str = "") -> bytes:
+    """A themed PowerPoint file: navy title slide, header band with the (optional) university logo, bulleted body that
+    shrinks with the amount of text, and a footer with the course, the week and lecture, and the slide number. Slides are
+    written exactly as stored (no AI, no rewriting); speaker notes go in the notes pane. `label` is e.g. "Week 1 · Lecture 1"."""
+    from pptx import Presentation
+    from pptx.util import Emu, Inches, Pt
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import PP_ALIGN
 
     prs = Presentation()
-    prs.slide_width, prs.slide_height = 12192000, 6858000  # 16:9
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    W, H = prs.slide_width, prs.slide_height
+    blank = prs.slide_layouts[6]
+    footer_text = " · ".join(x for x in (course_name or course_code, label) if x)
+    total = len(slides)
+    logo = LOGO_PATH if LOGO_PATH.exists() else None
+
+    def rect(sl, l, t, w, h, color):
+        shp = sl.shapes.add_shape(MSO_SHAPE.RECTANGLE, l, t, w, h)
+        shp.fill.solid()
+        shp.fill.fore_color.rgb = _rgb(color)
+        shp.line.fill.background()
+        return shp
+
     for i, sl in enumerate(slides):
-        if i == 0:
-            slide = prs.slides.add_slide(prs.slide_layouts[0])
-            slide.shapes.title.text = sl.get("title") or title
-            body = slide.placeholders[1].text_frame
-            body.text = (sl.get("bullets") or [""])[0]
-            for b in (sl.get("bullets") or [])[1:]:
-                body.add_paragraph().text = b
+        bullets = [b for b in (sl.get("bullets") or []) if b]
+        slide = prs.slides.add_slide(blank)
+        if i == 0:  # title slide
+            rect(slide, 0, 0, W, H, NAVY)
+            rect(slide, Inches(0.9), Inches(3.55), Inches(1.6), Inches(0.09), AMBER)
+            if logo:
+                slide.shapes.add_picture(str(logo), Inches(0.9), Inches(0.6), height=Inches(1.1))
+            _add_text(slide, Inches(0.9), Inches(1.9), Inches(11.5), Inches(1.6), sl.get("title") or title, 44, "FFFFFF", bold=True)
+            if bullets:
+                _bullets(slide, Inches(0.9), Inches(3.85), Inches(11.3), Inches(2.6), bullets, 22, "D6E2F0")
+            _add_text(slide, Inches(0.9), Inches(6.65), Inches(11.5), Inches(0.5), footer_text, 14, "9FB6D0")
         else:
-            slide = prs.slides.add_slide(prs.slide_layouts[1])
-            slide.shapes.title.text = sl.get("title", "")
-            body = slide.placeholders[1].text_frame
-            bullets = sl.get("bullets") or [""]
-            body.text = bullets[0]
-            for b in bullets[1:]:
-                body.add_paragraph().text = b
-            for p in body.paragraphs:
-                for r in p.runs:
-                    r.font.size = Pt(24)
+            rect(slide, 0, 0, W, Inches(1.25), NAVY)
+            rect(slide, 0, Inches(1.25), W, Inches(0.06), AMBER)
+            _add_text(slide, Inches(0.6), Inches(0.22), Inches(10.4) if logo else Inches(12.1), Inches(0.9), sl.get("title", ""), 32, "FFFFFF", bold=True)
+            if logo:
+                slide.shapes.add_picture(str(logo), W - Inches(1.9), Inches(0.12), height=Inches(1.0))
+            size = _body_size(bullets)
+            _bullets(slide, Inches(0.8), Inches(1.7), Inches(11.7), Inches(5.0), bullets, size, "1E293B")
+            rect(slide, Inches(0.6), Inches(6.95), W - Inches(1.2), Emu(12700), "CBD5E1")
+            _add_text(slide, Inches(0.6), Inches(7.0), Inches(10), Inches(0.4), footer_text, 12, "64748B")
+            _add_text(slide, W - Inches(2.1), Inches(7.0), Inches(1.5), Inches(0.4), f"{i + 1} / {total}", 12, "64748B", align=PP_ALIGN.RIGHT)
         note = (sl.get("speaker_notes") or "").strip()
         if sl.get("visual"):
-            note = f"{note}\n\nSuggested visual: {sl['visual']}".strip()
+            note = f"{note}\n\nSuggested visual (a hint for you, nothing was drawn): {sl['visual']}".strip()
         if note:
             slide.notes_slide.notes_text_frame.text = note
     out = io.BytesIO()
     prs.save(out)
     return out.getvalue()
+
+
+def _pptx_response(title: str, slides: list, course=None, label: str = "") -> Response:
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", title or "slides")[:80] or "slides"
+    return Response(
+        content=build_pptx(title or "Slides", slides, getattr(course, "name", "") or "", getattr(course, "code", "") or "", label),
+        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        headers={"Content-Disposition": f'attachment; filename="{name}.pptx"'},
+    )
+
+
+class SlidesBundleIn(BaseModel):
+    ids: list[int]
+    title: str = "Slides"
+
+
+@router.post("/{course_id}/content/slides-pptx")
+def export_slides_bundle(
+    course_id: int,
+    body: SlidesBundleIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_teacher),
+):
+    """One .pptx from several slide decks, in the order given: the decks are simply placed one after the other (no AI)."""
+    course = _get_course_or_404(db, course_id)
+    assert_course_access(db, course, current_user)
+    rows = {
+        r.id: r for r in db.query(GeneratedContent).filter(
+            GeneratedContent.course_id == course_id, GeneratedContent.id.in_(body.ids), GeneratedContent.content_type == "slides"
+        ).all()
+    }
+    slides: list = []
+    for i in body.ids:
+        if i in rows:
+            slides.extend(json.loads(rows[i].payload_json or "{}").get("slides") or [])
+    if not slides:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Select at least one slide deck that has slides.")
+    return _pptx_response(body.title, slides, course, body.title.replace("Day", "Lecture"))
 
 
 @router.get("/{course_id}/content/{content_id}/export-pptx")
@@ -189,12 +305,7 @@ def export_slides_pptx(
     slides = (json.loads(item.payload_json or "{}")).get("slides") or []
     if not slides:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This deck has no slides.")
-    name = re.sub(r"[^A-Za-z0-9._-]+", "_", item.title or "slides")[:80] or "slides"
-    return Response(
-        content=build_pptx(item.title or "Slides", slides),
-        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        headers={"Content-Disposition": f'attachment; filename="{name}.pptx"'},
-    )
+    return _pptx_response(item.title or "Slides", slides, course, item.title.split(":", 1)[-1].strip().replace("Day", "Lecture") if "Week" in (item.title or "") else "")
 
 
 # UI→API: ContentViewerPage.tsx · badgeClassFor() → contentGenerationService.attempts

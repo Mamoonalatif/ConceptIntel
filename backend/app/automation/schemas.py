@@ -11,6 +11,8 @@ class AutomationSettingsOut(BaseModel):
     auto_generate: bool
     content_types: List[str]
     days_ahead: int
+    lectures_per_week: int = 2
+    auto_merge: bool = False
     last_run_at: Optional[datetime] = None
     last_run_summary: Optional[Dict[str, Any]] = None
 
@@ -19,6 +21,8 @@ class AutomationSettingsUpdate(BaseModel):
     auto_generate: Optional[bool] = None
     content_types: Optional[List[str]] = None
     days_ahead: Optional[int] = None
+    lectures_per_week: Optional[int] = None
+    auto_merge: Optional[bool] = None
 
 
 class LectureNoteContent(BaseModel):

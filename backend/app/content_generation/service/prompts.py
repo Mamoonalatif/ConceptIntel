@@ -98,8 +98,9 @@ Build a deck a lecturer can present as it stands:
 - Then slides that build the idea step by step: why it matters, the definition in plain words, how it works, a worked
   example (code or numbers where the concept has them), a common mistake, and a short recap or check-your-understanding
   slide at the end.
-- Each slide has a short title (under 8 words) and 3-5 bullets. A bullet is a short phrase or one sentence, never a
-  paragraph. No bullet repeats another slide.
+- Each slide has a short title (under 8 words) and 3-5 bullets. A bullet is a short phrase or one sentence of under 15
+  words, never a paragraph, and slides are projected, so write for a big screen. No bullet repeats another slide.
+- The slide titled for the opening slide is shown as a title slide: its bullets appear as a short subtitle block.
 - "speaker_notes": 2-4 sentences the lecturer can say for that slide, including anything too long to put on the slide.
 - "visual": only when a diagram, table or picture would help, say in one sentence what it should show. Otherwise leave "".
 

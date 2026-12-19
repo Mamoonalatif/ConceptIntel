@@ -98,5 +98,9 @@ class CourseAutomationSettings(Base):
     auto_generate = Column(Boolean, nullable=False, default=True)
     content_types_json = Column(Text, nullable=False, default='["study_guide", "lecture_notes"]')
     days_ahead = Column(Integer, nullable=False, default=0)
+    # How many lectures the course has each week; the day-by-day view splits a week's topics into this many days.
+    lectures_per_week = Column(Integer, nullable=False, default=2, server_default="2")
+    # Auto rule: merge each finished day's slides and notes into one item (no AI involved).
+    auto_merge = Column(Boolean, nullable=False, default=False, server_default="false")
     last_run_at = Column(DateTime, nullable=True)
     last_run_summary_json = Column(Text, nullable=True)

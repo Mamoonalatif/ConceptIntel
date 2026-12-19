@@ -65,13 +65,16 @@ def serialize_settings(row: CourseAutomationSettings) -> Dict[str, Any]:
         "auto_generate": bool(row.auto_generate),
         "content_types": types,
         "days_ahead": row.days_ahead or 0,
+        "lectures_per_week": row.lectures_per_week or 2,
+        "auto_merge": bool(row.auto_merge),
         "last_run_at": row.last_run_at,
         "last_run_summary": summary,
     }
 
 
 def update_settings(db: Session, course_id: int, auto_generate: Optional[bool],
-                    content_types: Optional[List[str]], days_ahead: Optional[int]) -> CourseAutomationSettings:
+                    content_types: Optional[List[str]], days_ahead: Optional[int],
+                    lectures_per_week: Optional[int] = None, auto_merge: Optional[bool] = None) -> CourseAutomationSettings:
     row = get_settings(db, course_id)
     if auto_generate is not None:
         row.auto_generate = auto_generate
@@ -84,6 +87,12 @@ def update_settings(db: Session, course_id: int, auto_generate: Optional[bool],
         if not 0 <= days_ahead <= MAX_DAYS_AHEAD:
             raise HTTPException(status_code=400, detail=f"days_ahead must be between 0 and {MAX_DAYS_AHEAD}.")
         row.days_ahead = days_ahead
+    if lectures_per_week is not None:
+        if not 1 <= lectures_per_week <= 7:
+            raise HTTPException(status_code=400, detail="lectures_per_week must be between 1 and 7.")
+        row.lectures_per_week = lectures_per_week
+    if auto_merge is not None:
+        row.auto_merge = auto_merge
     db.commit()
     db.refresh(row)
     return row
@@ -223,6 +232,12 @@ def run_course(db: Session, course: Course, today: Optional[date] = None, notify
     except _QuotaExhausted:
         logger.info("Daily generation quota reached for teacher %s; stopping course %s", course.teacher_id, course.id)
 
+    if cfg.auto_merge:
+        try:
+            from app.automation.merge import auto_merge_days
+            summary["merged"] = auto_merge_days(db, course, cfg.lectures_per_week or 2)
+        except Exception as e:  # noqa: BLE001 - merging is a convenience; never fail the run for it
+            logger.warning("Auto-merge failed for course %s: %s", course.id, e)
     cfg.last_run_at = datetime.utcnow()
     cfg.last_run_summary_json = json.dumps(
         {k: summary[k] for k in ("created", "skipped", "errors", "quota_exhausted", "topics")}

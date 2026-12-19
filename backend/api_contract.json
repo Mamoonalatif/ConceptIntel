@@ -576,6 +576,11 @@
       "title": "Auto Generate",
       "type": "boolean"
      },
+     "auto_merge": {
+      "default": false,
+      "title": "Auto Merge",
+      "type": "boolean"
+     },
      "content_types": {
       "items": {
        "type": "string"
@@ -613,6 +618,11 @@
        }
       ],
       "title": "Last Run Summary"
+     },
+     "lectures_per_week": {
+      "default": 2,
+      "title": "Lectures Per Week",
+      "type": "integer"
      }
     },
     "required": [
@@ -636,6 +646,17 @@
        }
       ],
       "title": "Auto Generate"
+     },
+     "auto_merge": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Auto Merge"
      },
      "content_types": {
       "anyOf": [
@@ -661,6 +682,17 @@
        }
       ],
       "title": "Days Ahead"
+     },
+     "lectures_per_week": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lectures Per Week"
      }
     },
     "title": "AutomationSettingsUpdate",
@@ -5983,6 +6015,59 @@
     "title": "MeetingUpdate",
     "type": "object"
    },
+   "MergeIn": {
+    "properties": {
+     "decks": {
+      "default": 1,
+      "title": "Decks",
+      "type": "integer"
+     },
+     "heading": {
+      "title": "Heading",
+      "type": "string"
+     },
+     "kinds": {
+      "default": [
+       "slides",
+       "notes"
+      ],
+      "items": {
+       "type": "string"
+      },
+      "title": "Kinds",
+      "type": "array"
+     },
+     "max_minutes": {
+      "default": 60,
+      "title": "Max Minutes",
+      "type": "integer"
+     },
+     "topics": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Topics",
+      "type": "array"
+     },
+     "week_label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Week Label"
+     }
+    },
+    "required": [
+     "heading",
+     "topics"
+    ],
+    "title": "MergeIn",
+    "type": "object"
+   },
    "MisconceptionGroupOut": {
     "description": "One concept's misconceptions aggregated across the class, for the teacher's\n\"common misconceptions\" panel.",
     "properties": {
@@ -8071,6 +8156,27 @@
      "participants"
     ],
     "title": "SessionOut",
+    "type": "object"
+   },
+   "SlidesBundleIn": {
+    "properties": {
+     "ids": {
+      "items": {
+       "type": "integer"
+      },
+      "title": "Ids",
+      "type": "array"
+     },
+     "title": {
+      "default": "Slides",
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "ids"
+    ],
+    "title": "SlidesBundleIn",
     "type": "object"
    },
    "StaffAuthoritiesUpdate": {
@@ -11961,6 +12067,52 @@
     ]
    }
   },
+  "/api/automation/course/{course_id}/days": {
+   "get": {
+    "description": "The schedule split into teaching days (Week 1 - Day 1, ...), each with its topics in order.",
+    "operationId": "list_days_api_automation_course__course_id__days_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "List Days",
+    "tags": [
+     "Teacher Automation"
+    ]
+   }
+  },
   "/api/automation/course/{course_id}/lecture-notes": {
    "get": {
     "operationId": "list_notes_api_automation_course__course_id__lecture_notes_get",
@@ -12296,6 +12448,62 @@
      }
     ],
     "summary": "Review Note",
+    "tags": [
+     "Teacher Automation"
+    ]
+   }
+  },
+  "/api/automation/course/{course_id}/merge-day": {
+   "post": {
+    "description": "Joins a day's generated slides and/or lecture notes into one item each, with no AI call. Sources stay as they are.",
+    "operationId": "merge_day_api_automation_course__course_id__merge_day_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MergeIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Merge Day",
     "tags": [
      "Teacher Automation"
     ]
@@ -15896,6 +16104,62 @@
      }
     ],
     "summary": "Get Generation Job",
+    "tags": [
+     "Content Generation"
+    ]
+   }
+  },
+  "/api/courses/{course_id}/content/slides-pptx": {
+   "post": {
+    "description": "One .pptx from several slide decks, in the order given: the decks are simply placed one after the other (no AI).",
+    "operationId": "export_slides_bundle_api_courses__course_id__content_slides_pptx_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "course_id",
+      "required": true,
+      "schema": {
+       "title": "Course Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SlidesBundleIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "summary": "Export Slides Bundle",
     "tags": [
      "Content Generation"
     ]

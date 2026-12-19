@@ -171,6 +171,9 @@ export const contentGenerationService = {
     return res.data;
   },
   // URL of the formal Word (.docx) handout + rubric for an assignment draft.
+  // One .pptx from several slide decks, placed one after the other in the order given (no AI).
+  slidesBundle: async (courseId: number, ids: number[], title: string): Promise<Blob> =>
+    (await api.post(`/courses/${courseId}/content/slides-pptx`, { ids, title }, { responseType: 'blob' })).data,
   // URL of the .pptx download for a slide deck.
   slidesPptxUrl: (courseId: number, contentId: number) =>
     `${API_URL}/courses/${courseId}/content/${contentId}/export-pptx`,

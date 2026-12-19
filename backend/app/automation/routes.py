@@ -3,8 +3,10 @@
 import json
 import re
 from datetime import datetime
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.auth.routes import get_current_teacher, get_current_user
@@ -66,7 +68,7 @@ def update_course_settings(
     db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher),
 ):
     _owned_course(db, course_id, teacher)
-    row = service.update_settings(db, course_id, body.auto_generate, body.content_types, body.days_ahead)
+    row = service.update_settings(db, course_id, body.auto_generate, body.content_types, body.days_ahead, body.lectures_per_week, body.auto_merge)
     return service.serialize_settings(row)
 
 
@@ -167,3 +169,35 @@ def download_note_docx(course_id: int, note_id: int, db: Session = Depends(get_d
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Content-Disposition": f'attachment; filename="{safe}.docx"'},
     )
+
+
+class MergeIn(BaseModel):
+    heading: str
+    week_label: Optional[str] = None
+    topics: List[str]
+    kinds: List[str] = ["slides", "notes"]
+    decks: int = 1
+    max_minutes: int = 60
+
+
+@router.get("/course/{course_id}/days")
+def list_days(course_id: int, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
+    """The schedule split into teaching days (Week 1 - Day 1, ...), each with its topics in order."""
+    from app.automation.merge import schedule_days
+    _owned_course(db, course_id, teacher)
+    return schedule_days(db, course_id, service.get_settings(db, course_id).lectures_per_week or 2)
+
+
+@router.post("/course/{course_id}/merge-day")
+def merge_day(course_id: int, body: MergeIn, db: Session = Depends(get_db), teacher: User = Depends(get_current_teacher)):
+    """Joins a day's generated slides and/or lecture notes into one item each, with no AI call. Sources stay as they are."""
+    from app.automation.merge import merge_slides, merge_notes
+    course = _owned_course(db, course_id, teacher)
+    out = {"slides": [], "notes": None}
+    if "slides" in body.kinds:
+        out["slides"] = merge_slides(db, course, teacher.id, body.heading, body.topics, max(1, body.decks))
+    if "notes" in body.kinds:
+        out["notes"] = merge_notes(db, course, teacher.id, body.heading, body.week_label, body.topics, max(10, min(body.max_minutes, 240)))
+    if not out["slides"] and not out["notes"]:
+        raise HTTPException(status_code=400, detail="There are no slides or lecture notes for this day to merge yet.")
+    return out

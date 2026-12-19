@@ -231,3 +231,35 @@ def test_automation_uses_the_shared_grounding_rule():
     """The daily job catches the shared GroundingError and skips ungrounded topics (see run_daily_job)."""
     from app.rag.retrieval import GroundingError
     assert service.GroundingError is GroundingError
+
+
+def test_days_split_topics_in_schedule_order(db):
+    from app.automation.merge import schedule_days
+    days = schedule_days(db, db.query(Course).first().id, 2)
+    assert [d["heading"] for d in days] == ["Week 1 · Day 1", "Week 1 · Day 2", "Week 2 · Day 1"]
+    assert [d["topics"] for d in days] == [["For loops"], ["While loops"], ["Arrays"]]
+    assert [d["heading"] for d in schedule_days(db, db.query(Course).first().id, 1)][0] == "Week 1 · Day 1"
+    assert schedule_days(db, db.query(Course).first().id, 1)[0]["topics"] == ["For loops", "While loops"]
+
+
+def test_merge_keeps_every_slide_in_order_and_fits_notes_in_an_hour(db):
+    from app.automation.merge import merge_slides, merge_notes
+    course = db.query(Course).first()
+    for topic, n in (("While loops", 3), ("For loops", 4)):  # created in the "wrong" order on purpose
+        db.add(GeneratedContent(course_id=course.id, catalog_id=course.catalog_id, concept_node_id=topic, concept_name=topic,
+                                content_type="slides", title=f"Slides: {topic}",
+                                payload_json=json.dumps({"slides": [{"title": f"{topic} {i}", "bullets": ["x"]} for i in range(n)]}),
+                                created_by_teacher_id=course.teacher_id, status="PendingReview"))
+        big = {**NOTES, "activity": {**NOTES["activity"], "duration_minutes": 50}}
+        db.add(LectureNote(course_id=course.id, topic_name=topic, title=topic, content_json=json.dumps(big),
+                           created_by_teacher_id=course.teacher_id, status="PendingReview"))
+    db.commit()
+    topics = ["For loops", "While loops"]
+    ids = merge_slides(db, course, course.teacher_id, "Week 1", topics, decks=2)
+    decks = [json.loads(db.get(GeneratedContent, i).payload_json)["slides"] for i in ids]
+    flat = [s["title"] for d in decks for s in d]
+    assert flat == [f"For loops {i}" for i in range(4)] + [f"While loops {i}" for i in range(3)]
+    assert [len(d) for d in decks] == [4, 3]
+    note = json.loads(db.get(LectureNote, merge_notes(db, course, course.teacher_id, "Week 1", "Week 1", topics)).content_json)
+    assert len(note["key_points"]) == 8 and len(note["questions"]) == 12
+    assert note["activity"]["duration_minutes"] <= 60

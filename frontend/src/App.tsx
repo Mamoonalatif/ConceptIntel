@@ -34,6 +34,7 @@ const SettingsPage = React.lazy(() => import('./pages/SettingsPage'));
 const AnalyticsDashboard = React.lazy(() => import('./pages/AnalyticsDashboard'));
 const ContentStudioPage = React.lazy(() => import('./pages/ContentStudioPage'));
 const GamePlayerPage = React.lazy(() => import('./pages/GamePlayerPage'));
+const LectureNoteViewerPage = React.lazy(() => import('./pages/LectureNoteViewerPage'));
 const ContentViewerPage = React.lazy(() => import('./pages/ContentViewerPage'));
 import NotFoundPage from './pages/NotFoundPage';
 import { FoxSpinner } from './components/FoxSpinner';
@@ -194,6 +195,14 @@ const AppContent: React.FC = () => {
         {/* Full-screen view of one generated item, opened in its own tab from the
             library. A real route rather than a modal so it can be bookmarked, shared
             and printed. */}
+        <Route
+          path="/lecture-notes/:courseId/:noteId"
+          element={
+            <PrivateRoute>
+              <LectureNoteViewerPage />
+            </PrivateRoute>
+          }
+        />
         <Route
           path="/content/:courseId/:contentId"
           element={
