@@ -84,6 +84,10 @@ export interface VivaRecord {
   notes?: string;
   held?: boolean;
   held_at?: string | null;
+  /** % of the final grade the viva counts for. */
+  weight?: number | null;
+  written_grade?: number | null;
+  counted?: boolean;
 }
 
 // Class-wide misconceptions for one concept.

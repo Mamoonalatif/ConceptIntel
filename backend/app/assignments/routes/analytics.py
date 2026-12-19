@@ -93,6 +93,7 @@ class VivaIn(BaseModel):
     max_marks: Optional[float] = None
     notes: Optional[str] = None
     held: Optional[bool] = None
+    weight: Optional[float] = None  # % of the final grade the viva counts for (0 = not counted)
 
 
 # UI→API: Assignments.tsx · "Viva questions" button (one AI call, only on click)
@@ -129,6 +130,8 @@ def save_viva(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Viva marks cannot be more than the maximum.")
     sub.viva_json = json.dumps(viva_service.merge(
         viva_service.load(sub.viva_json), questions=body.questions, marks=body.marks, max_marks=body.max_marks,
-        notes=body.notes, held=body.held))
+        notes=body.notes, held=body.held, weight=body.weight))
+    if sub.grade_status == "Approved":
+        viva_service.apply_to_grade(sub)
     db.commit()
     return _submission_to_response(sub)

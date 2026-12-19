@@ -1,6 +1,6 @@
 // VivaPanel: the teacher's oral-check tools for one submission, shown under the grade. It can draft questions to ask the
 // student about their own work (one AI call, only on click), search the web for copied sentences (free, few queries),
-// and records the viva marks, notes and whether it has been held. Nothing here changes the graded mark.
+// and records the viva marks, notes and whether it has been held. Saved marks are blended into the grade by the weight you choose.
 import React, { useEffect, useState } from 'react';
 import { Globe, MessageCircleQuestion, RefreshCw, Save, CheckCircle2 } from 'lucide-react';
 import { assignmentService, type SubmissionItem } from '../services/assignments';
@@ -15,12 +15,14 @@ export const VivaPanel: React.FC<{ courseId: number; assignmentId: number; sub: 
   const [marks, setMarks] = useState('');
   const [max, setMax] = useState('10');
   const [notes, setNotes] = useState('');
+  const [weight, setWeight] = useState('20');
 
   useEffect(() => {
     setMarks(viva.marks != null ? String(viva.marks) : '');
     setMax(viva.max_marks != null ? String(viva.max_marks) : '10');
     setNotes(viva.notes || '');
-  }, [sub.id, viva.marks, viva.max_marks, viva.notes]);
+    setWeight(viva.weight != null ? String(viva.weight) : '20');
+  }, [sub.id, viva.marks, viva.max_marks, viva.notes, viva.weight]);
 
   const run = async (kind: 'web' | 'questions' | 'save', fn: () => Promise<SubmissionItem>) => {
     setBusy(kind); setError('');
@@ -84,6 +86,17 @@ export const VivaPanel: React.FC<{ courseId: number; assignmentId: number; sub: 
               <input className="input-light text-xs w-full block" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="How did the student explain their work?" />
             </label>
           </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-[11px] text-text-muted">Counts for % of final grade
+              <input className="input-light text-xs w-20 block" type="number" min={0} max={100} value={weight} onChange={(e) => setWeight(e.target.value)} />
+            </label>
+            <p className="text-[11px] text-text-muted flex-1 min-w-[200px]">
+              {viva.counted && viva.written_grade != null
+                ? `Written ${Math.round(viva.written_grade * 10) / 10}% + viva → final ${Math.round((sub.grade ?? 0) * 10) / 10}%. `
+                : 'Not in the grade yet. '}
+              Saving blends it in; 0 keeps the grade as it is (needs the grade approved first).
+            </p>
+          </div>
           <div className="flex items-center justify-between gap-2">
             <label className="flex items-center gap-1.5 text-[12px] text-text-secondary">
               <input type="checkbox" checked={!!viva.held} disabled={busy !== ''}
@@ -91,7 +104,7 @@ export const VivaPanel: React.FC<{ courseId: number; assignmentId: number; sub: 
             </label>
             <button disabled={busy !== '' || marks === ''} className="btn-primary text-[11px] disabled:opacity-60"
               onClick={() => run('save', () => assignmentService.saveViva(courseId, assignmentId, sub.id,
-                { marks: Number(marks), max_marks: Number(max) || 10, notes, held: true }))}>
+                { marks: Number(marks), max_marks: Number(max) || 10, notes, held: true, weight: Number(weight) || 0 }))}>
               {busy === 'save' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />} Save marks
             </button>
           </div>

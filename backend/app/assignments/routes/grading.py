@@ -21,7 +21,7 @@ from app.assignments.schemas import SubmissionResponse, ManualGradeUpdate, Grade
 from app.auth.routes import get_current_teacher
 from app.notifications.service import create_notification
 from app.notifications.types import NotificationType
-from app.assignments import grading_service
+from app.assignments import grading_service, viva_service
 from app.knowledge_graph.services import build_node_id
 from app.mastery import service as mastery_service
 from app.gamification import service as gamification_service
@@ -207,6 +207,7 @@ def override_grade(
     submission = _get_submission_or_404(assignment, submission_id)
 
     submission.grade = max(0.0, min(100.0, payload.grade))
+    viva_service.reset_written_grade(submission)
     submission.feedback = payload.feedback
     submission.grade_status = "Approved"
     submission.pending_result_json = None
@@ -287,6 +288,7 @@ def approve_grade(
     breakdown = _breakdown_with_clo_ids(result, clo_by_id) if rubric else None
 
     submission.grade = result["overall_grade"]
+    viva_service.reset_written_grade(submission)
     submission.feedback = grading_service.format_feedback_text(result)
     submission.rubric_scores_json = json.dumps(breakdown) if breakdown is not None else None
     submission.misconceptions_json = json.dumps(result.get("misconceptions") or [])

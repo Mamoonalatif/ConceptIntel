@@ -62,7 +62,8 @@ def generate_questions(assignment_title: str, assignment_text: str, submission_t
 
 
 def merge(existing: Dict[str, Any], questions: Optional[list] = None, marks: Optional[float] = None,
-          max_marks: Optional[float] = None, notes: Optional[str] = None, held: Optional[bool] = None) -> Dict[str, Any]:
+          max_marks: Optional[float] = None, notes: Optional[str] = None, held: Optional[bool] = None,
+          weight: Optional[float] = None) -> Dict[str, Any]:
     """Applies the teacher's edits to the stored record; only the fields that were sent change."""
     rec = dict(existing)
     if questions is not None:
@@ -73,7 +74,36 @@ def merge(existing: Dict[str, Any], questions: Optional[list] = None, marks: Opt
         rec["max_marks"] = max_marks
     if notes is not None:
         rec["notes"] = notes
+    if weight is not None:
+        rec["weight"] = max(0.0, min(100.0, weight))
     if held is not None:
         rec["held"] = held
         rec["held_at"] = datetime.utcnow().isoformat() if held else None
     return rec
+
+
+def apply_to_grade(sub: Any) -> None:
+    """Blends the viva into the submission's grade. The written grade is remembered (`written_grade`) so the blend can be
+    undone or redone: final = written x (1 - w) + viva% x w, where w is the teacher's chosen weight. Counted only once the
+    viva is held, has marks and a weight above 0; otherwise the grade is the written grade."""
+    if sub.grade is None or not sub.viva_json:
+        return
+    rec = load(sub.viva_json)
+    if "written_grade" not in rec:
+        rec["written_grade"] = sub.grade
+    w = float(rec.get("weight") or 0) / 100.0
+    marks, top = rec.get("marks"), rec.get("max_marks")
+    counted = bool(rec.get("held")) and marks is not None and top and w > 0
+    written = float(rec["written_grade"])
+    sub.grade = round(written * (1 - w) + (float(marks) / float(top) * 100.0) * w, 2) if counted else written
+    rec["counted"] = counted
+    sub.viva_json = json.dumps(rec)
+
+
+def reset_written_grade(sub: Any) -> None:
+    """Call when a new written grade is set (approve / override): the viva is blended into it afresh."""
+    if sub.viva_json:
+        rec = load(sub.viva_json)
+        rec["written_grade"] = sub.grade
+        sub.viva_json = json.dumps(rec)
+        apply_to_grade(sub)

@@ -502,6 +502,10 @@ def generate_concept_game(
                 attempt + 1, concept_name, str(e),
             )
             repair_note = _REPAIR_INSTRUCTION.format(reason=str(e))
+            # An empty or cut-off reply (finish_reason=length, a string that never ends) is this MODEL running out of room,
+            # so asking the same model again fails the same way: move on to the next model in the chain.
+            if len(chain) > 1 and ("empty content" in str(e) or "Unterminated" in str(e) or "Expecting" in str(e)):
+                model_idx += 1
         except Exception as e:
             last_error = e
             # Not every API failure is worth retrying. Insufficient credits, a bad key
@@ -535,7 +539,7 @@ def generate_concept_game(
             "The AI service is very busy right now, so the game couldn't be generated. "
             "Please wait a minute and try again."
         ) from last_error
-    raise RuntimeError(f"Game generation failed after 3 attempts: {last_error}")
+    raise RuntimeError(f"Game generation failed after {total_attempts} attempts: {last_error}")
 
 
 def _lenient_json(raw: str) -> dict:
