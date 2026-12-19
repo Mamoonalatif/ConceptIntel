@@ -12,6 +12,7 @@ export const LectureDaysPlanner: React.FC<{ courseId: number; onClose: () => voi
   const [perWeek, setPerWeek] = useState(2);
   const [days, setDays] = useState<Day[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [kinds, setKinds] = useState<Set<string>>(new Set(['slides', 'notes', 'guides', 'flashcards']));
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
@@ -37,7 +38,7 @@ export const LectureDaysPlanner: React.FC<{ courseId: number; onClose: () => voi
     setBusy('merge'); setError(''); setMsg('');
     let done = 0; const skipped: string[] = [];
     for (const d of chosen) {
-      try { await api.post(`${base}/merge-day`, { heading: d.heading, week_label: d.week_label, topics: d.topics, decks: 1, max_minutes: 60 }); done++; }
+      try { await api.post(`${base}/merge-day`, { heading: d.heading, week_label: d.week_label, topics: d.topics, decks: 1, max_minutes: 60, kinds: Array.from(kinds) }); done++; }
       catch { skipped.push(d.heading); }
     }
     setBusy('');
@@ -96,10 +97,19 @@ export const LectureDaysPlanner: React.FC<{ courseId: number; onClose: () => voi
           {!days.length && <p className="text-sm text-text-muted">No schedule yet. Add one on the Schedule page first.</p>}
         </div>
 
+        <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <span className="text-xs text-text-muted w-full">Merge these kinds:</span>
+          {([['slides', 'Slides'], ['notes', 'Lecture notes'], ['guides', 'Study guides'], ['flashcards', 'Flashcards']] as const).map(([k, label]) => (
+            <label key={k} className="flex items-center gap-1.5">
+              <input type="checkbox" checked={kinds.has(k)} onChange={() => setKinds((p) => { const n = new Set(p); n.has(k) ? n.delete(k) : n.add(k); return n; })} />
+              {label}
+            </label>
+          ))}
+        </div>
         {error && <p className="text-xs text-rose-500 mt-3">{error}</p>}
         {msg && <p className="text-xs text-emerald-600 mt-3">{msg}</p>}
         <div className="flex flex-wrap gap-2 mt-4">
-          <button className="btn-primary text-xs px-3 py-1.5" disabled={!chosen.length || !!busy} onClick={merge}><GitMerge className="w-3.5 h-3.5" /> {busy === 'merge' ? 'Merging…' : `Merge ${chosen.length || ''} selected`}</button>
+          <button className="btn-primary text-xs px-3 py-1.5" disabled={!chosen.length || !kinds.size || !!busy} onClick={merge}><GitMerge className="w-3.5 h-3.5" /> {busy === 'merge' ? 'Merging…' : `Merge ${chosen.length || ''} selected`}</button>
           <button className="btn-ghost text-xs px-3 py-1.5" disabled={!chosen.length || !!busy} onClick={exportPptx}><Download className="w-3.5 h-3.5" /> {busy === 'export' ? 'Preparing…' : 'Export slides (.pptx)'}</button>
         </div>
       </div>
