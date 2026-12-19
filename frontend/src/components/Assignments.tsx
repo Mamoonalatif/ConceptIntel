@@ -219,14 +219,18 @@ const StudentFeedbackPanel: React.FC<{ sub: SubmissionSummary; courseId: number 
                 <span className="font-bold text-rose-600">{c.score}/100</span>
               </div>
               <div className="flex flex-wrap gap-1.5 mt-1">
-                {c.materials.length === 0 && <span className="text-text-muted">No approved study material for this yet - ask your teacher.</span>}
+                {c.materials.length === 0 && (
+                  <span className="text-text-muted">
+                    {c.taught_in ? `Taught in ${c.taught_in}; the slides are not published yet - ask your teacher.` : 'No approved study material for this yet - ask your teacher.'}
+                  </span>
+                )}
                 {c.materials.map((m) => (
                   <button
                     key={m.content_id}
-                    onClick={() => navigate(`/content/${courseId}/${m.content_id}`)}
+                    onClick={() => navigate(`/content/${courseId}/${m.content_id}${m.slide ? `?slide=${m.slide}` : ''}`)}
                     className="px-2 py-0.5 rounded-md bg-white/60 dark:bg-white/5 border border-border text-[11px] font-semibold text-primary hover:underline"
                   >
-                    {m.title}
+                    {m.title}{m.slide ? ` · slide ${m.slide}` : ''}
                   </button>
                 ))}
                 <LectureSources sources={c.sources} />

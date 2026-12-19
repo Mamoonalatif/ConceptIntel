@@ -64,6 +64,42 @@ def _concept_feedback(sub: AssignmentSubmission) -> list[dict]:
         materials.setdefault(item.concept_node_id, []).append(
             {"content_id": item.id, "content_type": item.content_type, "title": item.title}
         )
+    # The exact slide: any approved deck (a topic's own deck or a merged day deck) whose slides mention the concept gets a
+    # deep link to that slide, even when the deck is filed under a different concept.
+    names = {r.concept_node_id: (r.concept_name or "").strip().lower() for r in rows if r.concept_name}
+    for deck in db.query(GeneratedContent).filter(
+        GeneratedContent.course_id == course_id, GeneratedContent.status == "Approved", GeneratedContent.content_type == "slides",
+    ).all():
+        try:
+            slides = json.loads(deck.payload_json or "{}").get("slides") or []
+        except ValueError:
+            continue
+        for cid, name in names.items():
+            if not name:
+                continue
+            at = next((i for i, s in enumerate(slides) if name in (s.get("title") or "").lower()), None)
+            if at is None:
+                at = next((i for i, s in enumerate(slides) if name in " ".join(s.get("bullets") or []).lower()), None)
+            if at is None:
+                continue
+            entries = materials.setdefault(cid, [])
+            mine = next((m for m in entries if m["content_id"] == deck.id), None)
+            if mine:
+                mine["slide"] = at + 1
+            else:
+                entries.append({"content_id": deck.id, "content_type": "slides", "title": deck.title, "slide": at + 1})
+    # When the concept is taught (week), so a student can tell "not published yet" from "not in the course".
+    taught_in: dict[str, str] = {}
+    try:
+        from app.database.models import CourseSchedule
+        sched = db.query(CourseSchedule).filter(CourseSchedule.course_id == course_id).first()
+        for sess in (sched.sessions if sched else []):
+            tops = {str(t).strip().lower() for t in json.loads(sess.topics_json or "[]")}
+            for cid, name in names.items():
+                if name in tops and cid not in taught_in:
+                    taught_in[cid] = sess.week_label or ""
+    except Exception:
+        taught_in = {}
     # Where the course's uploaded lectures cover each WEAK concept ("Review in lecture: ...").
     sources: dict[str, list[dict]] = {}
     try:
@@ -80,6 +116,7 @@ def _concept_feedback(sub: AssignmentSubmission) -> list[dict]:
             "score": round(r.score), "weak": r.score < WEAK_MASTERY_THRESHOLD,
             "materials": materials.get(r.concept_node_id, []),
             "sources": sources.get(r.concept_node_id, []),
+            "taught_in": taught_in.get(r.concept_node_id),
         }
         for r in rows
     ]

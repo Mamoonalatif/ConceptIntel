@@ -38,7 +38,9 @@ export interface ConceptFeedback {
   concept_name: string;
   score: number;
   weak: boolean;
-  materials: { content_id: number; content_type: string; title: string }[];
+  materials: { content_id: number; content_type: string; title: string; slide?: number }[];
+  /** Week the concept is taught in, when the schedule says so. */
+  taught_in?: string | null;
   sources?: LectureSource[];
 }
 

@@ -968,7 +968,8 @@ const DiagramView: React.FC<{ d: SlideDiagram }> = ({ d }) => (
 /** A generated lecture deck: slide-by-slide preview with speaker notes, and a PowerPoint download. */
 export const SlidesViewer: React.FC<{ item: GeneratedContentItem; courseId: number }> = ({ item, courseId }) => {
   const slides = (item.payload?.slides || []) as Slide[];
-  const [i, setI] = useState(0);
+  // ?slide=N opens the deck at that slide (used by links from assignment feedback).
+  const [i, setI] = useState(() => Math.max(0, (Number(new URLSearchParams(window.location.search).get('slide')) || 1) - 1));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const s = slides[Math.min(i, Math.max(0, slides.length - 1))];
